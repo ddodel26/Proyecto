@@ -74,14 +74,16 @@ Solo los campos que usa alguna pregunta elegida.
 
 | Tabla | Campos | Usada en |
 |-------|--------|----------|
-| `transacciones` | transaccion_id, fecha_hora, comercio_id, monto, moneda (UYU/USD), cuotas, estado (aprobada/rechazada), codigo_rechazo (nulo si fue aprobada) | todas |
+| `transacciones` | transaccion_id, fecha_hora, tarjeta_id, cliente_id, comercio_id, monto, moneda (UYU/USD), cuotas, estado (aprobada/rechazada), codigo_rechazo (nulo si fue aprobada) | todas (tarjeta_id y cliente_id: reservados para la v2) |
 | `comercios` | comercio_id, nombre, rubro | 7, 9, 11, 17 |
 | `codigos_rechazo` | codigo, descripcion | 12, 19 |
 | `contracargos` | contracargo_id, transaccion_id, fecha_recepcion, codigo_motivo, monto | 16, 17 |
 | `motivos_contracargo` | codigo, descripcion | 16 |
 
-Respecto del primer borrador, salieron `tarjeta_id` (solo lo usaba la 15),
-`comercios.departamento` (la 8) y `codigos_rechazo.categoria` (la 14).
+Respecto del primer borrador, salieron `comercios.departamento` (la 8) y
+`codigos_rechazo.categoria` (la 14). `tarjeta_id` y `cliente_id` no los usa
+ninguna pregunta v1, pero se generan desde ya para que el modelo de fraude de la
+v2 tenga historial por tarjeta y por cliente sin tener que regenerar los datos.
 
 ## Pendiente para la v2: modelo de riesgo de fraude
 

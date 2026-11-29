@@ -24,8 +24,12 @@ copy .env.example .env          # Windows (en macOS/Linux: cp)
 ## Uso
 
 ```bash
-python src/saludo.py
+python src/saludo.py          # prueba la conexión con la API
+python src/generar_datos.py   # genera los datos sintéticos en data/pagos.duckdb
 ```
+
+Los datos son reproducibles (semilla y fecha de referencia fijas), por eso no se
+versionan: se regeneran con el script.
 
 ## Estructura
 
