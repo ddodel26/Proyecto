@@ -1,0 +1,21 @@
+# Secretos: la API key vive solo en .env y nunca se sube
+.env
+
+# Entorno virtual: se reconstruye con requirements.txt
+.venv/
+
+# Caché de Python, se regenera sola
+__pycache__/
+*.pyc
+
+# Datos: se regeneran con el script que los crea, y pueden ser pesados.
+# Se sube el script generador, no los datos.
+data/*.duckdb
+data/*.duckdb.wal
+data/*.csv
+
+# Archivos del sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,35 @@
+# Agente de análisis para medios de pago
+
+Proyecto de portfolio para aprender agentes, tool calling, MCP y LLMs aplicados
+al análisis de datos de medios de pago. Usa **solo datos sintéticos**.
+
+**Stack:** Python, DuckDB, API de Anthropic.
+
+## Instalación
+
+```bash
+# 1. Crear y activar el entorno virtual
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # macOS / Linux
+
+# 2. Instalar dependencias
+pip install -r requirements.txt
+
+# 3. Configurar la API key
+copy .env.example .env          # Windows (en macOS/Linux: cp)
+# y completar ANTHROPIC_API_KEY en .env
+```
+
+## Uso
+
+```bash
+python src/saludo.py
+```
+
+## Estructura
+
+```
+src/    código fuente
+data/   datos sintéticos generados (no se versionan)
+```
