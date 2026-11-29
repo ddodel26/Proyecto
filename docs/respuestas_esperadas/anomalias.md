@@ -30,36 +30,19 @@ con código **91 (Emisor no disponible)** (32 transacciones).
 - Código más frecuente: **91**
 - La siguiente franja con más rechazos (2026-11-19 21:00) tuvo 12.9%, debajo del umbral.
 
-## Pregunta 17: comercios con tasa de contracargos > 1%
+## Pregunta 17: comercios con tasa de contracargos > 1,5%
 
 **Qué se plantó:** 3 comercios con probabilidad de contracargo multiplicada por 5:
 57 (Estación de Servicio del Sur), 20 (Autoservice del Este), 156 (Odontología Oriental).
 
-**Respuesta esperada** (compras aprobadas del 2026-08-01 al 2026-10-31, mínimo 100 compras, por fecha de compra):
+**Respuesta esperada** (compras aprobadas del 2026-06-02 al 2026-08-30, mínimo 500 compras,
+tasa > 1,5%, por fecha de compra; se excluyen los últimos 90 días porque no están maduros):
 
 | comercio_id | nombre | rubro | aprobadas | con contracargo | tasa |
 |---|---|---|---|---|---|
-| 156 | Odontología Oriental | Salud | 954 | 27 | 2.83% |
-| 20 | Autoservice del Este | Supermercados | 967 | 22 | 2.28% |
-| 129 | Tecno San Martín 2 | Tecnología | 182 | 4 | 2.20% |
-| 122 | Electrodomésticos San Martín | Electrodomésticos | 100 | 2 | 2.00% |
-| 131 | Informática Punta Carretas | Tecnología | 170 | 3 | 1.76% |
-| 57 | Estación de Servicio del Sur | Combustible | 737 | 13 | 1.76% |
-| 136 | Informática San Martín | Tecnología | 179 | 3 | 1.68% |
-| 158 | Odontología La Rambla | Salud | 120 | 2 | 1.67% |
-| 132 | Informática La Rambla | Tecnología | 260 | 4 | 1.54% |
-| 96 | Boutique del Este | Indumentaria | 132 | 2 | 1.52% |
-| 99 | Tienda del Puerto | Indumentaria | 276 | 4 | 1.45% |
-| 190 | Cine San Martín 2 | Entretenimiento | 140 | 2 | 1.43% |
-| 130 | Tecno Pocitos | Tecnología | 153 | 2 | 1.31% |
-| 62 | Restaurante Centro | Restaurantes | 643 | 8 | 1.24% |
-| 159 | Óptica Oriental | Salud | 248 | 3 | 1.21% |
-| 137 | Informática La Rambla 2 | Tecnología | 169 | 2 | 1.18% |
-| 184 | Parque de Diversiones Sayago | Entretenimiento | 256 | 3 | 1.17% |
-| 105 | Tienda Austral 2 | Indumentaria | 177 | 2 | 1.13% |
-| 144 | Hotel del Prado | Turismo | 177 | 2 | 1.13% |
-| 91 | Tienda Centro | Indumentaria | 671 | 7 | 1.04% |
-| 13 | Almacén Carrasco 2 | Supermercados | 994 | 10 | 1.01% |
+| 156 | Odontología Oriental | Salud | 956 | 33 | 3.45% |
+| 20 | Autoservice del Este | Supermercados | 937 | 24 | 2.56% |
+| 57 | Estación de Servicio del Sur | Combustible | 728 | 15 | 2.06% |
 
 ## Patrones de fraude (contracargos C01), para el modelo de la v2
 

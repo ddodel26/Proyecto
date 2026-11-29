@@ -565,8 +565,10 @@ def franjas_p19(con):
 
 
 def respuesta_p17(con):
-    fin = FECHA_REFERENCIA.replace(day=1)
-    inicio = (pd.Timestamp(fin) - pd.DateOffset(months=3)).date()
+    # Ventana de 90 días de compras maduras: se excluyen las de los últimos 90
+    # días porque la demora máxima de un contracargo es 90 días.
+    fin = FECHA_REFERENCIA - timedelta(days=90)
+    inicio = fin - timedelta(days=90)
     df = con.execute("""
         SELECT t.comercio_id, c.nombre, c.rubro,
                COUNT(*) AS aprobadas,
@@ -577,7 +579,7 @@ def respuesta_p17(con):
         LEFT JOIN contracargos cb USING (transaccion_id)
         WHERE t.estado = 'aprobada' AND t.fecha_hora >= ? AND t.fecha_hora < ?
         GROUP BY ALL
-        HAVING COUNT(*) >= 100 AND COUNT(cb.contracargo_id) / COUNT(*) > 0.01
+        HAVING COUNT(*) >= 500 AND COUNT(cb.contracargo_id) / COUNT(*) > 0.015
         ORDER BY tasa DESC, t.comercio_id
     """, [inicio, fin]).df()
     return df, inicio, fin
@@ -748,12 +750,13 @@ con código **91 (Emisor no disponible)** ({n_forzadas} transacciones).
 - Código más frecuente: **{fila19.codigo_mas_frecuente}**
 - La siguiente franja con más rechazos ({segunda19.franja:%Y-%m-%d %H:00}) tuvo {segunda19.tasa_rechazo:.1%}, debajo del umbral.
 
-## Pregunta 17: comercios con tasa de contracargos > 1%
+## Pregunta 17: comercios con tasa de contracargos > 1,5%
 
 **Qué se plantó:** {N_COMERCIOS_RIESGOSOS} comercios con probabilidad de contracargo multiplicada por {MULT_COMERCIO_RIESGOSO:.0f}:
 {", ".join(f"{cid} ({nombres_riesgosos.loc[cid, 'nombre']})" for cid in riesgosos)}.
 
-**Respuesta esperada** (compras aprobadas del {inicio17} al {fin17 - timedelta(days=1)}, mínimo 100 compras, por fecha de compra):
+**Respuesta esperada** (compras aprobadas del {inicio17} al {fin17 - timedelta(days=1)}, mínimo 500 compras,
+tasa > 1,5%, por fecha de compra; se excluyen los últimos 90 días porque no están maduros):
 
 | comercio_id | nombre | rubro | aprobadas | con contracargo | tasa |
 |---|---|---|---|---|---|
@@ -814,8 +817,12 @@ def main():
     ok, p18, p19 = verificar(con, patrones)
     p17, inicio17, fin17 = respuesta_p17(con)
 
-    print(f"\nPregunta 17 (referencia): {len(p17)} comercios con tasa > 1%; plantados: {[int(c) for c in riesgosos]}")
+    print(f"\nPregunta 17: comercios con tasa > 1,5% (compras del {inicio17} al {fin17 - timedelta(days=1)})")
     print(p17.to_string(index=False))
+    encontrados, esperado = sorted(int(c) for c in p17.comercio_id), sorted(int(c) for c in riesgosos)
+    print(f"\n  Comercios encontrados: {encontrados}  |  plantados: {esperado}")
+    print("  -> OK" if encontrados == esperado else "  -> FALLA")
+    ok &= encontrados == esperado
     con.close()
 
     if not ok:

@@ -26,6 +26,8 @@ preguntas consultando los datos. **Estado: set v1 cerrado, 14 preguntas
     original, no por fecha de recepción del contracargo. Así cada contracargo queda asignado al
     período en que se generó el riesgo. Por eso los meses más recientes muestran tasas incompletas:
     los contracargos de esas compras todavía pueden llegar.
+  - Una compra está **madura** cuando tiene más de 90 días (la demora máxima de un contracargo).
+    Las tasas de riesgo por comercio se miden solo sobre compras maduras.
   - Los **conteos de contracargos recibidos** ("cuántos llegaron") usan la fecha de recepción.
 - **Rankings**: se ordenan de mayor a menor. Si hay empate, gana el menor `comercio_id`.
 
@@ -51,7 +53,7 @@ Las elegidas (✅) están reescritas para que tengan una sola respuesta correcta
 | 14 | Rechazos | Del total de rechazos de la semana pasada, ¿qué porcentaje fue técnico y qué porcentaje fue atribuible al cliente? | Media | `transacciones`: codigo_rechazo · `codigos_rechazo`: codigo, categoria | ❌ |
 | 15 | Rechazos | ¿Qué tarjetas tuvieron 3 o más rechazos por PIN incorrecto (código 55) en un mismo día la semana pasada? | Difícil | `transacciones`: tarjeta_id, fecha_hora, codigo_rechazo | ❌ |
 | 16 | Contracargos | ¿Cuántos contracargos se recibieron el mes pasado (por fecha de recepción) y por qué monto total en UYU, abiertos por motivo? | Media | `contracargos`: fecha_recepcion, codigo_motivo, monto, transaccion_id · `motivos_contracargo`: codigo, descripcion · `transacciones`: moneda | ✅ |
-| 17 | Contracargos | Sobre las compras aprobadas de los últimos 3 meses cerrados, ¿qué comercios tienen una tasa de contracargos mayor a 1%? Tasa = transacciones con contracargo / transacciones aprobadas, por cantidad. Solo comercios con al menos 100 transacciones aprobadas en el período. | Difícil | `contracargos`: transaccion_id · `transacciones`: transaccion_id, comercio_id, fecha_hora, estado · `comercios`: nombre | ✅ |
+| 17 | Contracargos | ¿Qué comercios tienen una tasa de contracargos mayor a 1,5%? Ventana: compras aprobadas de los 90 días que terminan 90 días antes de hoy (desde hoy − 180 días hasta hoy − 91 días, inclusive). Se excluyen las de los últimos 90 días porque todavía no recibieron todos sus contracargos. Tasa = transacciones con contracargo / transacciones aprobadas, por cantidad. Solo comercios con al menos 500 transacciones aprobadas en la ventana. | Difícil | `contracargos`: transaccion_id · `transacciones`: transaccion_id, comercio_id, fecha_hora, estado · `comercios`: nombre | ✅ |
 | 18 | Algo raro | ¿Qué días de la semana pasada tuvieron una facturación en UYU más de 30% por debajo del promedio del mismo día de la semana en las 4 semanas anteriores? (Puede no haber ninguno.) | Difícil | `transacciones`: fecha_hora, monto, moneda, estado | ✅ |
 | 19 | Algo raro | ¿En qué franjas de una hora de la semana pasada la tasa de rechazo fue más del doble de la tasa de rechazo de toda esa semana (solo franjas con al menos 50 intentos)? Para cada franja, ¿cuál fue el código de rechazo más frecuente? | Difícil | `transacciones`: fecha_hora, estado, codigo_rechazo · `codigos_rechazo`: codigo, descripcion | ✅ |
 | 20 | Algo raro | ¿Algún comercio que vendía todas las semanas dejó de vender (o cayó más de 50%) la semana pasada? | Difícil | `transacciones`: comercio_id, fecha_hora, monto, estado · `comercios`: nombre | ❌ |

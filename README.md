@@ -26,6 +26,7 @@ copy .env.example .env          # Windows (en macOS/Linux: cp)
 ```bash
 python src/saludo.py          # prueba la conexión con la API
 python src/generar_datos.py   # genera los datos sintéticos en data/pagos.duckdb
+python src/respuestas_esperadas.py  # corre sql/pNN.sql y guarda las respuestas esperadas
 ```
 
 Los datos son reproducibles (semilla y fecha de referencia fijas), por eso no se
