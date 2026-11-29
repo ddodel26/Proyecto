@@ -3,7 +3,7 @@
 Proyecto de portfolio para aprender agentes, tool calling, MCP y LLMs aplicados
 al análisis de datos de medios de pago. Usa **solo datos sintéticos**.
 
-**Stack:** Python, DuckDB, API de Anthropic.
+**Stack:** Python, DuckDB, API de Gemini.
 
 ## Instalación
 

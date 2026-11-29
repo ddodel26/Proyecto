@@ -13,7 +13,7 @@ Mi objetivo es ENTENDER cada pieza, no solo que funcione.
 - Si hay varias opciones de diseño, decime cuál elegís y por qué.
 
 ## Stack
-Python, DuckDB, API de Anthropic, Git/GitHub.
+Python, DuckDB, API de Gemini, Git/GitHub.
 
 ## Reglas
 - Nunca datos reales: solo datos sintéticos.
