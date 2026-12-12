@@ -1,0 +1,367 @@
+"""Agente de línea de comandos que contesta preguntas de negocio con la capa semántica.
+
+El bucle de tool calling está escrito a mano (sin frameworks) para ver cómo
+funciona por dentro:
+  1. Se le manda al modelo la pregunta, el system prompt y las herramientas.
+  2. Si el modelo pide herramientas, las ejecutamos nosotros y le devolvemos
+     el resultado. El modelo nunca toca la base: solo pide.
+  3. Se repite hasta que el modelo responde con texto o se llega al límite.
+
+Uso:
+    python src/agente.py "¿Cuánto se facturó la semana pasada?"
+    python src/agente.py "..." --traza     # muestra cada paso
+
+El modelo sale de GEMINI_MODEL en .env (por defecto, MODELO_POR_DEFECTO).
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import date, datetime
+from decimal import Decimal
+
+import duckdb
+from dotenv import load_dotenv
+from google import genai
+from google.genai import errors, types
+
+from generar_datos import FECHA_REFERENCIA, RUTA_DB
+from semantica import OPERADORES, armar_consulta, cargar_capa, columnas_de_salida
+
+# Flash y no Flash-Lite: el agente tiene que elegir entre varias métricas,
+# encadenar consultas y reaccionar a errores. Y no Pro: el razonamiento difícil
+# (cómo se calcula cada cosa) ya está resuelto en la capa semántica.
+MODELO_POR_DEFECTO = "gemini-3.8-flash"
+
+# Tope de llamadas al modelo por pregunta, para que un modelo que se trabe
+# pidiendo herramientas no gaste sin fin.
+MAX_VUELTAS = 8
+
+# Tope de filas que se le devuelven al modelo: cada fila son tokens que se
+# reenvían en todas las vueltas siguientes.
+MAX_FILAS = 200
+
+# USD por millón de tokens (entrada, salida), Standard, de la página oficial de
+# precios de Gemini (consultada el 12/12/2026). La salida incluye los tokens de
+# "thinking". Ojo: el 1/1/2027 estos precios se duplican (1,50 / 7,50).
+PRECIOS_USD_POR_MILLON = {
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-3.6-flash": (0.75, 3.75),
+}
+
+SYSTEM_PROMPT = f"""Sos un analista de datos de medios de pago (tarjetas de crédito en Uruguay).
+Contestás preguntas de negocio usando SOLO los datos que devuelven tus herramientas.
+
+Fecha de hoy: {FECHA_REFERENCIA:%d/%m/%Y}. "Ayer", "la semana pasada" o "el mes pasado"
+se cuentan desde esa fecha, y las herramientas ya la usan.
+
+Cómo trabajar:
+- Empezá con listar_capa para ver qué métricas, dimensiones y períodos existen.
+  No inventes fórmulas: cada métrica ya define cómo se calcula.
+- Después usá consultar_metrica. Si una pregunta necesita varias métricas, hacé
+  varias consultas.
+- Si una herramienta devuelve un error, leelo: puede indicar parámetros mal
+  elegidos (corregilos) o un límite de los datos (explicáselo al usuario).
+- Si la pregunta es ambigua, o pide algo que la capa no tiene (un período, una
+  métrica o un corte que no existe), decilo y explicá qué falta. No adivines.
+- Nunca inventes un número que no salió de una herramienta.
+
+Cómo responder:
+- En español, breve, empezando por la respuesta.
+- Números al estilo uruguayo: punto de miles y coma decimal (1.234.567,89).
+  Montos con su moneda: "$ 1.234,50" para pesos y "US$ 1.234,50" para dólares.
+  Nunca sumes pesos con dólares.
+- Las tasas y variaciones vienen como proporción (0,0929): mostralas como
+  porcentaje con dos decimales (9,29 %).
+- Aclará en una línea qué período y qué criterio usaste.
+"""
+
+
+# ---------------------------------------------------------------------------
+# Herramientas: lo que se ejecuta de verdad
+# ---------------------------------------------------------------------------
+def listar_capa():
+    """Métricas, dimensiones y períodos disponibles, en lenguaje de negocio."""
+    capa = cargar_capa()
+    return {
+        "metricas": {
+            nombre: {
+                "tipo": m["tipo"],
+                "descripcion": m["descripcion"].strip(),
+                # Sin las columnas, el modelo no sabría cómo se llama "intentos"
+                # para pedir un mínimo de volumen en condiciones u orden.
+                "columnas_resultado": columnas_de_salida(capa, nombre),
+            }
+            for nombre, m in capa["metricas"].items()
+        },
+        "dimensiones": {n: d["descripcion"] for n, d in capa["dimensiones"].items()},
+        "periodos": {
+            n: p["descripcion"].strip()
+            + (f" Período anterior: {p['anterior']['descripcion']}" if "anterior" in p else "")
+            for n, p in capa["periodos"].items()
+        },
+    }
+
+
+def consultar_metrica(con, args, traza):
+    """Pasa los argumentos del modelo (JSON) al formato de armar_consulta y ejecuta."""
+    sql = armar_consulta(
+        metrica=args["metrica"],
+        periodo=args["periodo"],
+        dimensiones=args.get("dimensiones", []),
+        filtros={f["dimension"]: (f["valores"][0] if len(f["valores"]) == 1 else f["valores"])
+                 for f in args.get("filtros", [])},
+        condiciones=[(c["columna"], c["operador"], c["valor"]) for c in args.get("condiciones", [])],
+        orden=[(o["columna"], o["sentido"]) for o in args.get("orden", [])],
+        limite=args.get("limite"),
+        incluir_vacios=args.get("incluir_vacios", False),
+    )
+    if traza:
+        print(f"    SQL armado:\n{_sangria(sql, 6)}")
+    cursor = con.execute(sql)
+    columnas = [d[0] for d in cursor.description]
+    filas = cursor.fetchmany(MAX_FILAS + 1)
+    return {
+        "columnas": columnas,
+        "filas": [[_a_json(v) for v in fila] for fila in filas[:MAX_FILAS]],
+        # Si se cortó, el modelo tiene que saberlo para no presentar un parcial como total.
+        "truncado": len(filas) > MAX_FILAS,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Descripción de las herramientas para el modelo (lo único que el modelo ve)
+# ---------------------------------------------------------------------------
+def declarar_herramientas():
+    capa = cargar_capa()
+    # Los enum salen del YAML: el modelo no puede pedir una métrica que no
+    # existe, y una métrica nueva en el YAML aparece sola acá.
+    metricas = sorted(capa["metricas"])
+    dimensiones = sorted(capa["dimensiones"])
+    periodos = sorted(capa["periodos"])
+    con_catalogo = sorted({d for c in capa["catalogos"].values() for d in c["dimensiones"]})
+
+    listar = types.FunctionDeclaration(
+        name="listar_capa",
+        description="Devuelve las métricas (con tipo, descripción y columnas del resultado), "
+                    "las dimensiones y los períodos disponibles. Llamala antes de consultar.",
+        parameters_json_schema={"type": "object", "properties": {}},
+    )
+    consultar = types.FunctionDeclaration(
+        name="consultar_metrica",
+        description=(
+            "Calcula una métrica de la capa semántica, cortada por dimensiones, en un período, "
+            "y devuelve las filas. Las tasas y variaciones vienen como proporción (0,05 = 5 %). "
+            "Las métricas de montos se abren por moneda salvo que se filtre una moneda."
+        ),
+        parameters_json_schema={
+            "type": "object",
+            "properties": {
+                "metrica": {"type": "string", "enum": metricas},
+                "periodo": {"type": "string", "enum": periodos},
+                "dimensiones": {
+                    "type": "array", "items": {"type": "string", "enum": dimensiones},
+                    "description": "Cortes del resultado (GROUP BY). Vacío = un solo total.",
+                },
+                "filtros": {
+                    "type": "array",
+                    "description": "Filtros sobre dimensiones, ej. moneda = UYU.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "dimension": {"type": "string", "enum": dimensiones},
+                            "valores": {"type": "array", "items": {"type": "string"},
+                                        "description": "Uno o más valores aceptados."},
+                        },
+                        "required": ["dimension", "valores"],
+                    },
+                },
+                "condiciones": {
+                    "type": "array",
+                    "description": "Condiciones sobre columnas del resultado ya agregado, "
+                                   "ej. intentos >= 100 o tasa_rechazo > 0.05.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "columna": {"type": "string"},
+                            "operador": {"type": "string", "enum": sorted(OPERADORES)},
+                            "valor": {"type": "number"},
+                        },
+                        "required": ["columna", "operador", "valor"],
+                    },
+                },
+                "orden": {
+                    "type": "array",
+                    "description": "Orden del resultado. Los empates se desempatan por las dimensiones.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "columna": {"type": "string"},
+                            "sentido": {"type": "string", "enum": ["asc", "desc"]},
+                        },
+                        "required": ["columna", "sentido"],
+                    },
+                },
+                "limite": {"type": "integer", "description": "Máximo de filas (ej. 10 para un top 10)."},
+                "incluir_vacios": {
+                    "type": "boolean",
+                    "description": "Mostrar también categorías sin movimiento (en 0). Solo con "
+                                   f"dimensiones de catálogo: {', '.join(con_catalogo)}.",
+                },
+            },
+            "required": ["metrica", "periodo"],
+        },
+    )
+    return [types.Tool(function_declarations=[listar, consultar])]
+
+
+# ---------------------------------------------------------------------------
+# El bucle
+# ---------------------------------------------------------------------------
+def ejecutar_herramienta(con, nombre, args, traza):
+    # Los errores vuelven al modelo como resultado y no cortan el programa: un
+    # "período no maduro" o una dimensión mal elegida es información para él.
+    try:
+        if nombre == "listar_capa":
+            return listar_capa()
+        if nombre == "consultar_metrica":
+            return consultar_metrica(con, args, traza)
+        return {"error": f"Herramienta desconocida: {nombre}"}
+    except (ValueError, KeyError, duckdb.Error) as e:
+        return {"error": str(e)}
+
+
+def preguntar(pregunta, traza=False):
+    load_dotenv()
+    modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
+    cliente = genai.Client()  # toma GEMINI_API_KEY del entorno
+
+    # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
+    # escribir. Es la última barrera si algo se escapa.
+    con = duckdb.connect(str(RUTA_DB), read_only=True)
+    con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
+
+    config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT,
+                                         tools=declarar_herramientas())
+    # El historial es la "memoria" del agente: el modelo no guarda nada entre
+    # llamadas, así que en cada vuelta se le reenvía la conversación completa.
+    historial = [types.Content(role="user", parts=[types.Part(text=pregunta)])]
+    uso_por_vuelta = []
+    respuesta_final = None
+
+    if traza:
+        print(f"Modelo: {modelo}\nPregunta: {pregunta}")
+
+    for vuelta in range(1, MAX_VUELTAS + 1):
+        respuesta = _llamar_modelo(cliente, modelo, historial, config, traza)
+
+        u = respuesta.usage_metadata
+        # Los tokens de "thinking" se cobran como salida.
+        salida = (u.candidates_token_count or 0) + (u.thoughts_token_count or 0)
+        uso_por_vuelta.append((u.prompt_token_count or 0, salida))
+        if traza:
+            print(f"\n--- Vuelta {vuelta}: {u.prompt_token_count} tokens de entrada, "
+                  f"{salida} de salida (de ellos {u.thoughts_token_count or 0} de thinking)")
+
+        candidato = respuesta.candidates[0]
+        if candidato.content is None:
+            respuesta_final = f"(El modelo no devolvió contenido: {candidato.finish_reason})"
+            break
+        # Se guarda el turno del modelo tal cual: incluye las "firmas" de su
+        # razonamiento, que Gemini necesita de vuelta para seguir el hilo.
+        historial.append(candidato.content)
+
+        llamadas = respuesta.function_calls
+        if not llamadas:
+            respuesta_final = respuesta.text
+            break
+
+        partes = []
+        for llamada in llamadas:
+            args = dict(llamada.args or {})
+            if traza:
+                print(f"  El modelo pide: {llamada.name}({json.dumps(args, ensure_ascii=False)})")
+            resultado = ejecutar_herramienta(con, llamada.name, args, traza)
+            if traza:
+                print(f"  Recibe: {_recortar(json.dumps(resultado, ensure_ascii=False))}")
+            partes.append(types.Part(function_response=types.FunctionResponse(
+                id=llamada.id, name=llamada.name, response=resultado)))
+        # Los resultados vuelven como un turno nuevo: así el modelo los "ve".
+        historial.append(types.Content(role="user", parts=partes))
+    else:
+        respuesta_final = (f"(Se cortó después de {MAX_VUELTAS} vueltas sin llegar a una "
+                           "respuesta final.)")
+
+    con.close()
+    return modelo, respuesta_final, uso_por_vuelta
+
+
+def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
+    # Los 5xx (ej. 503 "modelo saturado") son de Google y suelen ser pasajeros:
+    # se reintenta con espera creciente. Los 4xx (clave, cuota, parámetros) no
+    # se arreglan reintentando, así que cortan enseguida.
+    for intento in range(reintentos + 1):
+        try:
+            return cliente.models.generate_content(model=modelo, contents=historial, config=config)
+        except errors.ServerError as e:
+            if intento == reintentos:
+                sys.exit(f"Error {e.code} del servidor de Gemini tras {reintentos} reintentos: {e.message}")
+            espera = 5 * 2 ** intento
+            if traza:
+                print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
+            time.sleep(espera)
+        except errors.APIError as e:
+            sys.exit(f"Error {e.code} de la API de Gemini: {e.message}")
+
+
+def resumen_costo(modelo, uso_por_vuelta):
+    entrada = sum(e for e, _ in uso_por_vuelta)
+    salida = sum(s for _, s in uso_por_vuelta)
+    # Separador de miles uruguayo (punto).
+    texto = (f"[{len(uso_por_vuelta)} vueltas · tokens: {entrada:,} entrada / {salida:,} salida"
+             .replace(",", "."))
+    if modelo in PRECIOS_USD_POR_MILLON:
+        precio_e, precio_s = PRECIOS_USD_POR_MILLON[modelo]
+        costo = entrada / 1e6 * precio_e + salida / 1e6 * precio_s
+        texto += f" · costo estimado: US$ {costo:.4f}]".replace(".", ",")
+    else:
+        texto += f" · costo: sin precio cargado para {modelo}]"
+    return texto
+
+
+def _a_json(valor):
+    if isinstance(valor, Decimal):
+        return float(valor)
+    if isinstance(valor, (date, datetime)):
+        return valor.isoformat(sep=" ") if isinstance(valor, datetime) else valor.isoformat()
+    return valor
+
+
+def _recortar(texto, maximo=800):
+    # Solo para la traza: el modelo recibe el resultado completo.
+    if len(texto) <= maximo:
+        return texto
+    return texto[:maximo] + f" … ({len(texto) - maximo} caracteres más)"
+
+
+def _sangria(texto, espacios):
+    return "\n".join(" " * espacios + linea for linea in texto.splitlines())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Agente de análisis de medios de pago")
+    parser.add_argument("pregunta")
+    parser.add_argument("--traza", action="store_true", help="muestra cada paso del bucle")
+    a = parser.parse_args()
+
+    modelo, respuesta, uso = preguntar(a.pregunta, traza=a.traza)
+    if a.traza:
+        print("\n=== Respuesta ===")
+    print(respuesta)
+    print("\n" + resumen_costo(modelo, uso))
+
+
+if __name__ == "__main__":
+    main()

@@ -28,6 +28,7 @@ python src/saludo.py          # prueba la conexión con la API
 python src/generar_datos.py   # genera los datos sintéticos en data/pagos.duckdb
 python src/respuestas_esperadas.py  # corre sql/pNN.sql y guarda las respuestas esperadas
 python src/validar_semantica.py     # valida la capa semántica contra la base y las respuestas
+python src/agente.py "¿Cuántas transacciones aprobadas hubo ayer?" --traza  # pregunta al agente
 ```
 
 Los datos son reproducibles (semilla y fecha de referencia fijas), por eso no se
