@@ -38,7 +38,7 @@ def cargar_capa(ruta=RUTA_CAPA):
 # Función pública
 # ---------------------------------------------------------------------------
 def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
-                   condiciones=None, orden=None, limite=None, capa=None):
+                   condiciones=None, orden=None, limite=None, incluir_vacios=False, capa=None):
     """Devuelve el SQL que calcula `metrica` cortada por `dimensiones` en `periodo`.
 
     - dimensiones: nombres de la sección dimensiones del YAML.
@@ -49,6 +49,8 @@ def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
     - orden: [(columna, "desc"|"asc")]. Siempre se agregan las dimensiones como
       desempate, que es la convención de rankings.
     - limite: cantidad máxima de filas.
+    - incluir_vacios: muestra también las categorías sin movimiento (con 0) de
+      las dimensiones que tienen catálogo (motivos, códigos de rechazo, rubros).
     Las columnas del resultado son las dimensiones más las de la métrica
     (ver columnas_de_salida).
     """
@@ -72,6 +74,8 @@ def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
 
     rango = _rango(capa["periodos"][periodo])
     cuerpo = _sql_metrica(capa, metrica, dims, rango, filtros, [], periodo)
+    if incluir_vacios:
+        cuerpo = _completar_vacios(capa, metrica, cuerpo, dims)
 
     columnas = dims + columnas_de_salida(capa, metrica)
     sql = f"SELECT *\nFROM (\n{indent(cuerpo, '    ')}\n) AS resultado"
@@ -97,6 +101,10 @@ def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
         sql += "\nORDER BY " + ", ".join(claves)
     if limite is not None:
         sql += f"\nLIMIT {int(limite)}"
+
+    dias = _madurez(capa, metrica)
+    if dias:
+        sql = _chequeo_madurez(rango[0], dias) + "\n" + sql
     return sql
 
 
@@ -144,7 +152,10 @@ def _sql_simple(capa, nombre, dims, rango, filtros, filtros_extra):
         return capa["dimensiones"][d]["sql"].replace("{fecha}", columna_fecha)
 
     desde, hasta = rango
-    condiciones = list(m.get("filtros_obligatorios", [])) + list(filtros_extra)
+    # {fecha} en un filtro es la columna de fecha del modelo de esta métrica
+    # (lo usa la madurez: en cada parte del ratio, la fecha de compra).
+    condiciones = [c.replace("{fecha}", columna_fecha)
+                   for c in list(m.get("filtros_obligatorios", [])) + list(filtros_extra)]
     condiciones += [f"{columna_fecha} >= ({desde})", f"{columna_fecha} < ({hasta})"]
     for d, valor in filtros.items():
         if isinstance(valor, (list, tuple)):
@@ -167,6 +178,8 @@ def _sql_ratio(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
     # dos partes: si solo se filtrara una, numerador y denominador medirían
     # poblaciones distintas.
     extra = list(filtros_extra) + list(m.get("filtros_obligatorios", []))
+    if m.get("madurez_dias"):
+        extra.append(f"{{fecha}} < getvariable('hoy') - {int(m['madurez_dias'])}")
     num, den = m["numerador"], m["denominador"]
     sql_num = _sql_metrica(capa, num, dims, rango, filtros, extra, periodo)
     sql_den = _sql_metrica(capa, den, dims, rango, filtros, extra, periodo)
@@ -241,6 +254,68 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
 # ---------------------------------------------------------------------------
 # Auxiliares
 # ---------------------------------------------------------------------------
+def _completar_vacios(capa, metrica, cuerpo, dims):
+    """Agrega las categorías de catálogo que no tuvieron movimiento.
+
+    Las claves son el producto de los catálogos de las dimensiones pedidas (y,
+    para las dimensiones sin catálogo, los valores que sí aparecieron). Después
+    se cruzan con el resultado con un LEFT JOIN.
+    """
+    partes, cubiertas = [], set()
+    for catalogo in capa["catalogos"].values():
+        usadas = [d for d in dims if d in catalogo["dimensiones"]]
+        if usadas:
+            partes.append(f"(SELECT DISTINCT {', '.join(usadas)} FROM ({catalogo['sql']}))")
+            cubiertas.update(usadas)
+    if not partes:
+        raise ValueError("incluir_vacios necesita al menos una dimensión con catálogo: "
+                         + ", ".join(d for c in capa["catalogos"].values() for d in c["dimensiones"]))
+    otras = [d for d in dims if d not in cubiertas]
+    if otras:
+        partes.append(f"(SELECT DISTINCT {', '.join(otras)} FROM base)")
+
+    # Solo las métricas simples aditivas (COUNT, SUM) valen 0 cuando no hay
+    # filas. Un promedio o una tasa sin datos no es 0: queda nulo.
+    def valor(col):
+        m = capa["metricas"].get(col)
+        aditiva = (m is not None and m["tipo"] == "simple"
+                   and m["expresion"].strip().upper().startswith(("COUNT(", "SUM(")))
+        return f"COALESCE(b.{col}, 0) AS {col}" if aditiva else f"b.{col}"
+
+    select = [f"k.{d}" for d in dims] + [valor(c) for c in columnas_de_salida(capa, metrica)]
+    return (f"WITH base AS (\n{indent(cuerpo, '    ')}\n),\n"
+            f"claves AS (\n    SELECT *\n    FROM {' CROSS JOIN '.join(partes)}\n)\n"
+            "SELECT " + ",\n       ".join(select)
+            + f"\nFROM claves k\nLEFT JOIN base b ON {_cruce('b', 'k', dims)}")
+
+
+def _madurez(capa, nombre):
+    """Días de madurez que exige la métrica (o alguna de sus partes), o None."""
+    m = capa["metricas"][nombre]
+    if m.get("madurez_dias"):
+        return int(m["madurez_dias"])
+    if m["tipo"] == "ratio":
+        return _madurez(capa, m["numerador"]) or _madurez(capa, m["denominador"])
+    if m["tipo"] == "derivada":
+        return _madurez(capa, m["metrica_base"])
+    return None
+
+
+def _chequeo_madurez(desde, dias):
+    """Sentencia previa que corta la ejecución si el período no está maduro.
+
+    armar_consulta no sabe qué día es "hoy" (es una variable de la sesión de
+    DuckDB), así que el chequeo lo hace DuckDB al ejecutar, con error(). Va como
+    sentencia aparte y sin FROM porque así se evalúa siempre: metido dentro de la
+    consulta principal, el optimizador a veces lo saltea.
+    """
+    mensaje = (f"'Período no maduro: los contracargos llegan hasta {dias} días después de la "
+               "compra; el período más reciente evaluable termina el ' || "
+               f"strftime(getvariable('hoy') - {dias + 1}, '%d/%m/%Y') || '.'")
+    return (f"SELECT CASE WHEN ({desde}) >= getvariable('hoy') - {dias}\n"
+            f"            THEN error({mensaje}) END AS chequeo_madurez;")
+
+
 def _requiere_moneda(capa, nombre):
     m = capa["metricas"][nombre]
     if m["tipo"] == "derivada":

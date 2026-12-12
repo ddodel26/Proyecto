@@ -13,7 +13,7 @@ Uso:  python src/validar_semantica.py   (sale con código 1 si algo falla)
 
 import re
 import sys
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import duckdb
@@ -39,6 +39,8 @@ def fmt(valor):
     # y no depender de tolerancias de punto flotante.
     if isinstance(valor, (float, Decimal)):
         return f"{valor:.2f}"
+    if isinstance(valor, datetime):  # antes que date: datetime es subclase de date
+        return valor.strftime("%Y-%m-%d %H:%M")
     if isinstance(valor, date):
         return valor.isoformat()
     return str(valor)
@@ -49,8 +51,45 @@ def pct(valor):
     return f"{100 * valor:.2f}"
 
 
-# Cada caso: pregunta, parámetros de armar_consulta, columnas de la hoja que se
-# comparan y cómo convertir cada fila del resultado a esas columnas.
+def calcular_16(con):
+    """Pregunta 16: tres consultas a la capa (cantidad, monto UYU, cantidad USD), por motivo.
+
+    incluir_vacios=True porque la hoja lista todos los motivos, aunque tengan 0.
+    """
+    dims = ["motivo_contracargo", "motivo_contracargo_descripcion"]
+    cantidad = ejecutar(con, armar_consulta("contracargos_recibidos", dims, "mes_pasado",
+                                            incluir_vacios=True))
+    monto_uyu = {f["motivo_contracargo"]: f["monto_contracargos_recibidos"] for f in ejecutar(
+        con, armar_consulta("monto_contracargos_recibidos", dims, "mes_pasado",
+                            filtros={"moneda": "UYU"}, incluir_vacios=True))}
+    cantidad_usd = {f["motivo_contracargo"]: f["contracargos_recibidos"] for f in ejecutar(
+        con, armar_consulta("contracargos_recibidos", dims, "mes_pasado",
+                            filtros={"moneda": "USD"}, incluir_vacios=True))}
+    return [[f["motivo_contracargo"], f["motivo_contracargo_descripcion"],
+             fmt(f["contracargos_recibidos"]), fmt(monto_uyu[f["motivo_contracargo"]]),
+             fmt(cantidad_usd[f["motivo_contracargo"]])] for f in cantidad]
+
+
+def calcular_19(con):
+    """Pregunta 19: franjas con tasa > 2x la semanal, y después el código top de cada una."""
+    franjas = ejecutar(con, armar_consulta(
+        "tasa_rechazo_vs_total_periodo", ["franja_hora"], "semana_pasada",
+        condiciones=[("intentos", ">=", 50), ("tasa_rechazo_vs_total_periodo", ">", 2)]))
+    filas = []
+    for f in franjas:
+        codigo = ejecutar(con, armar_consulta(
+            "transacciones_rechazadas", ["codigo_rechazo", "codigo_rechazo_descripcion"],
+            "semana_pasada", filtros={"franja_hora": fmt(f["franja_hora"])},
+            orden=[("transacciones_rechazadas", "desc")], limite=1))[0]
+        filas.append([fmt(f["franja_hora"]), fmt(f["intentos"]), pct(f["tasa_rechazo"]),
+                      pct(f["tasa_rechazo_referencia"]), codigo["codigo_rechazo"],
+                      codigo["codigo_rechazo_descripcion"]])
+    return filas
+
+
+# Cada caso: pregunta, columnas de la hoja que se comparan, y cómo obtenerlas:
+# con una sola consulta ("consulta" + "convertir" de cada fila) o con una
+# función "calcular" cuando la pregunta necesita varias consultas.
 CASOS = [
     {
         "pregunta": 3,
@@ -94,6 +133,19 @@ CASOS = [
                                 fmt(f["facturacion_referencia"]),
                                 pct(f["desvio_facturacion_vs_4_semanas"])],
     },
+    {
+        "pregunta": 16,
+        "tipo": "simples por catálogo, con categorías en 0",
+        "columnas": ["codigo", "descripcion", "cantidad", "monto_uyu", "cantidad_usd"],
+        "calcular": calcular_16,
+    },
+    {
+        "pregunta": 19,
+        "tipo": "derivada contra el total del período, más código top por franja",
+        "columnas": ["franja", "intentos", "tasa_rechazo_pct", "tasa_semana_pct",
+                     "codigo_mas_frecuente", "descripcion"],
+        "calcular": calcular_19,
+    },
 ]
 
 
@@ -131,7 +183,11 @@ def validar_respuestas(con):
         columnas_hoja, filas_hoja = leer_respuesta(caso["pregunta"])
         idx = [columnas_hoja.index(c) for c in caso["columnas"]]
         esperado = [[fila[i] for i in idx] for fila in filas_hoja]
-        obtenido = [caso["convertir"](f) for f in ejecutar(con, armar_consulta(**caso["consulta"]))]
+        if "calcular" in caso:
+            obtenido = caso["calcular"](con)
+        else:
+            obtenido = [caso["convertir"](f)
+                        for f in ejecutar(con, armar_consulta(**caso["consulta"]))]
         if caso.get("orden_hoja"):
             esperado, obtenido = sorted(esperado), sorted(obtenido)
         coincide = esperado == obtenido

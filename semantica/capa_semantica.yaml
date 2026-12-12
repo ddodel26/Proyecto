@@ -9,8 +9,10 @@
 #   tablas        diccionario de datos: tablas y columnas en lenguaje de negocio
 #   modelos       tabla base + joins sobre la que se calculan las métricas
 #   dimensiones   por qué se puede cortar una métrica
+#   catalogos     listas completas de categorías, para mostrar las que tienen 0
 #   periodos      ventanas de fecha con nombre ("mes pasado", "ayer"...)
-#   metricas      tipos simple, ratio y derivada
+#   tipos_de_metrica y comparaciones   qué significa cada tipo de métrica
+#   metricas      las métricas en sí
 
 version: 1
 
@@ -182,6 +184,24 @@ dimensiones:
     sql: m.descripcion
 
 # ---------------------------------------------------------------------------
+# Catálogos: la lista completa de categorías de una dimensión. Con
+# incluir_vacios=True, armar_consulta los usa para mostrar también las
+# categorías sin movimiento (con 0), que de otro modo no aparecen porque no
+# tienen filas en la tabla de hechos.
+# ---------------------------------------------------------------------------
+catalogos:
+  motivos_contracargo:
+    sql: SELECT codigo AS motivo_contracargo, descripcion AS motivo_contracargo_descripcion FROM motivos_contracargo
+    dimensiones: [motivo_contracargo, motivo_contracargo_descripcion]
+  codigos_rechazo:
+    sql: SELECT codigo AS codigo_rechazo, descripcion AS codigo_rechazo_descripcion FROM codigos_rechazo
+    dimensiones: [codigo_rechazo, codigo_rechazo_descripcion]
+  rubros:
+    # No hay tabla de rubros: la lista sale de los comercios adheridos.
+    sql: SELECT DISTINCT rubro FROM comercios
+    dimensiones: [rubro]
+
+# ---------------------------------------------------------------------------
 # Períodos: intervalos semiabiertos [desde, hasta) en fechas. "anterior" es el
 # período contra el que se compara en una métrica derivada de tipo
 # periodo_anterior (el agente no tiene que inventar qué es "el mes anterior").
@@ -192,9 +212,11 @@ periodos:
     desde: getvariable('hoy') - 1
     hasta: getvariable('hoy')
     anterior:
-      descripcion: Anteayer.
-      desde: getvariable('hoy') - 2
-      hasta: getvariable('hoy') - 1
+      # Mismo día de la semana anterior y no anteayer: comparar un lunes contra
+      # un domingo mostraría siempre un salto que es solo estacionalidad semanal.
+      descripcion: El mismo día de la semana anterior (ayer - 7 días).
+      desde: getvariable('hoy') - 8
+      hasta: getvariable('hoy') - 7
   semana_pasada:
     descripcion: Lunes a domingo de la semana anterior a la de hoy.
     desde: CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)
@@ -231,15 +253,43 @@ periodos:
     hasta: getvariable('hoy') - 90
 
 # ---------------------------------------------------------------------------
+# Tipos de métrica y comparaciones
+# ---------------------------------------------------------------------------
+tipos_de_metrica:
+  simple: >
+    Una agregación (expresion) sobre un modelo, con filtros_obligatorios que
+    siempre se aplican.
+  ratio: >
+    numerador / denominador, ambos referencias a otras métricas, que pueden venir
+    de modelos distintos. Cada parte se calcula con su propio modelo y su propia
+    columna de fecha, y se cruzan por las dimensiones. Devuelve también numerador
+    y denominador, para poder exigir mínimos de volumen.
+  derivada: >
+    Se calcula a partir de otra métrica (metrica_base) contra una referencia
+    (ver comparaciones). En la formula, {actual} es el valor del grupo y
+    {referencia} el valor contra el que se compara.
+
+comparaciones:
+  periodo_anterior: >
+    La referencia es la misma métrica, con las mismas dimensiones, en el período
+    "anterior" definido en cada período (ayer contra el mismo día de la semana
+    anterior, mes pasado contra el mes previo, etc.).
+  promedio_mismo_dia_4_semanas: >
+    La referencia es el promedio de la misma métrica en el mismo día de la semana
+    de las 4 semanas anteriores (7, 14, 21 y 28 días antes). Exige la dimensión fecha.
+  total_del_periodo: >
+    No compara dos períodos sino una parte contra el todo: la referencia es la
+    misma métrica en el MISMO período pero sin cortar por las dimensiones pedidas
+    (por ejemplo, la tasa de rechazo de cada franja horaria contra la de toda la
+    semana). La referencia incluye al propio grupo. Si la consulta se abre por
+    moneda, la referencia también se abre por moneda.
+
+# ---------------------------------------------------------------------------
 # Métricas
-#   simple:   expresion + modelo + filtros_obligatorios
-#   ratio:    numerador / denominador, referencias a otras métricas (pueden venir
-#             de modelos distintos); cada parte se calcula con su propio modelo y
-#             su propia columna de fecha, y se cruzan por las dimensiones.
-#   derivada: se calcula a partir de otra métrica (metrica_base) contra una
-#             referencia; en la formula, {actual} y {referencia}.
-#             comparacion: periodo_anterior | promedio_mismo_dia_4_semanas | total_del_periodo
-#   moneda:   separar (montos: se abre por moneda si no se filtra una) | indistinta
+#   moneda:        separar (montos: se abre por moneda si no se filtra una) | indistinta
+#   madurez_dias:  la métrica solo se mide sobre compras con más de N días.
+#                  Si el período pedido cae entero dentro de esos N días, la
+#                  consulta corta con un error en vez de devolver vacío.
 # ---------------------------------------------------------------------------
 metricas:
 
@@ -356,6 +406,12 @@ metricas:
     moneda: indistinta
     trampas:
       - El denominador son los intentos, no las aprobadas.
+    limitaciones:
+      - >
+        Se mide sobre intentos: si un cliente reintenta 3 veces la misma compra y
+        se la rechazan, son 3 rechazos. La tasa "deduplicada" (una compra
+        reintentada cuenta una sola vez) no se puede calcular porque los datos no
+        tienen un identificador que vincule los reintentos de una misma compra.
       - En rankings por comercio, exigir un mínimo de intentos (ej. 100) para no premiar al que tuvo 3 intentos y 2 rechazos.
 
   pct_en_cuotas:
@@ -375,8 +431,9 @@ metricas:
     numerador: compras_con_contracargo
     denominador: transacciones_aprobadas
     # Se aplica a numerador y denominador: una compra con menos de 90 días no
-    # entra en ninguno de los dos, aunque el período pedido la incluya.
-    filtros_obligatorios: ["t.fecha_hora < getvariable('hoy') - 90"]
+    # entra en ninguno de los dos, aunque el período pedido la incluya en parte.
+    # Si el período cae entero dentro de los últimos 90 días, la consulta da error.
+    madurez_dias: 90
     moneda: indistinta
     trampas:
       - Fechar por recepción mezcla riesgos de períodos distintos.
@@ -392,6 +449,7 @@ metricas:
     formula: ({actual} - {referencia}) / {referencia}
     trampas:
       - Mes a la fecha se compara contra los mismos días del mes anterior, no contra el mes completo.
+      - Ayer se compara contra el mismo día de la semana anterior, no contra anteayer.
       - Es una proporción (0,0971 = 9,71%).
 
   aumento_facturacion:
