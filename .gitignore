@@ -22,3 +22,6 @@ data/cuota_gemini.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Logs de las tandas automáticas (scripts/tanda_diaria.ps1)
+logs/

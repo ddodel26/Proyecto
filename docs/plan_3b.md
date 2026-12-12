@@ -1,0 +1,76 @@
+# Plan de tandas de la etapa 3b
+
+La etapa 3b (robustez ante preguntas mal formuladas) se hace en tandas diarias,
+porque el plan gratuito de Gemini permite 20 llamadas por día y por modelo. La
+cuota se renueva a la medianoche hora del Pacífico (05:00 hora local), y una
+tarea programada lanza cada tanda a las 06:00 con `claude -p`
+(`scripts/tanda_diaria.ps1`).
+
+## Qué día toca
+
+El día pendiente es el **N más chico** que todavía no tiene
+`docs/corridas/resumen_dia_N.md`. No depende del calendario: si un día no se
+corre, al siguiente se retoma donde quedó.
+
+## Los 4 días
+
+| Día | Qué se hace | Llamadas estimadas |
+|---|---|---|
+| 1 | **Experimento de costo:** `--set regresion --capa-en-prompt`. Si acierta las 3 preguntas, la variante con el resumen de la capa en el system prompt pasa a ser la versión por defecto del agente y del script de corridas (la otra queda disponible con un flag). Después, **T2 a T6** con la versión por defecto. Si el experimento gastó más de lo estimado, la T6 pasa al día 2. | ~16 |
+| 2 | **T7 a T10**, y **T1** de nuevo si cambió la versión por defecto. **Ronda 1 de correcciones:** ajustar el system prompt o las descripciones por las fallas del día 1 y repetir solo esas preguntas. | ~16 |
+| 3 | **Ronda 2 de correcciones:** las fallas del día 2 y las que no se arreglaron en la ronda 1. **Regresión final** (`--set regresion`). Escribir `docs/decisiones.md`. | ~14 |
+| 4 | Las **10 preguntas trampa** de nuevo con el prompt final, para tener la tabla final con una sola versión del código. Si no alcanza la cuota, se completa al día siguiente. | ~18–20 |
+
+**Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
+primero; todas acertadas). No se repite:
+
+| Pregunta | Vueltas | Tokens entrada | Tokens salida |
+|---|---|---|---|
+| P02 | 3 | 7.563 | 301 |
+| P11 | 3 | 8.199 | 1.223 |
+| P19 | 4 | 12.334 | 1.863 |
+
+## Reglas del modo automático
+
+1. **Se avanza sin esperar OK.** Las reglas de `CLAUDE.md` de explicar antes y
+   esperar la prueba se cumplen después: el usuario revisa el resumen del día y
+   los commits.
+2. **Máximo 18 llamadas a Gemini por día.** Antes de cada corrida, mirar el aviso
+   de cuota de `correr_preguntas.py` y achicarla con `--solo` si hace falta.
+   Nunca usar `--forzar`.
+3. **Comandos:** las preguntas se corren siempre con
+   `.venv/Scripts/python.exe src/correr_preguntas.py ...`, que guarda cada
+   corrida en `docs/corridas/`. Las variables de entorno ya vienen configuradas.
+4. **Qué se puede corregir:** el system prompt (en `src/agente.py`) y las
+   descripciones de la capa (`semantica/capa_semantica.yaml`) o de las
+   herramientas. El código, solo si es imprescindible, y explicando por qué.
+   Máximo 2 rondas de correcciones en toda la etapa.
+5. **Las expectativas no se tocan.** `docs/preguntas_trampa.md`,
+   `docs/preguntas.md` y `docs/respuestas_esperadas/` definen qué se espera del
+   agente: en modo automático no se modifican. Si una falla no se puede
+   arreglar, se anota en el resumen del día (qué pasó y por qué no se pudo) en
+   vez de cambiar la expectativa.
+6. **Cómo se evalúa:** cada respuesta se compara contra el comportamiento
+   esperado de `docs/preguntas_trampa.md`. Las de regresión, contra
+   `docs/respuestas_esperadas/respuestas.md` (la lee quien evalúa, nunca el agente).
+7. **Si la tanda se corta** (cuota agotada, errores 5xx repetidos): commitear lo
+   que se haya hecho y **no** escribir `resumen_dia_N.md`, así la próxima tanda
+   retoma ese mismo día con lo que falte (las corridas ya hechas están en
+   `docs/corridas/`).
+8. **No subir** `docs/corridas/2026-12-12_1157.md`: es una corrida incompleta.
+
+## Resumen del día (`docs/corridas/resumen_dia_N.md`)
+
+- Qué se corrió, con links a los archivos de corrida.
+- Tabla: pregunta, comportamiento esperado, qué hizo, bien o mal.
+- Correcciones hechas (qué se cambió y por qué) y las que no se pudieron hacer.
+- Llamadas a Gemini usadas y costo estimado (en el plan gratuito, el gasto real es 0).
+- Qué queda para el día siguiente.
+
+Al terminar el día: commit y push del resumen, las corridas y los cambios.
+
+## `docs/decisiones.md` (día 3)
+
+Por cada cambio al prompt o a las descripciones: qué falla lo motivó, qué se
+cambió y por qué. Incluye la decisión del experimento de costo con sus números.
+Después va al README.
