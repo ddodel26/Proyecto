@@ -57,7 +57,6 @@ primero; todas acertadas). No se repite:
    que se haya hecho y **no** escribir `resumen_dia_N.md`, así la próxima tanda
    retoma ese mismo día con lo que falte (las corridas ya hechas están en
    `docs/corridas/`).
-8. **No subir** `docs/corridas/2026-12-12_1157.md`: es una corrida incompleta.
 
 ## Resumen del día (`docs/corridas/resumen_dia_N.md`)
 
