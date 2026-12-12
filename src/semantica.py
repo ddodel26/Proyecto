@@ -1,0 +1,282 @@
+"""Arma consultas SQL a partir de la capa semántica (semantica/capa_semantica.yaml).
+
+La idea es la de las medidas maestras de Qlik: la fórmula de cada métrica está
+definida una sola vez en el YAML, y quien consulta solo elige el corte
+(dimensiones), el período y los filtros. Así el agente no inventa cómo se calcula
+la facturación ni qué es "el mes pasado".
+
+Uso:
+    from semantica import armar_consulta
+    sql = armar_consulta("facturacion", ["rubro"], "mes_pasado", filtros={"moneda": "UYU"})
+    con.execute("SET VARIABLE hoy = DATE '2026-11-29'")
+    con.execute(sql)
+
+La función solo arma el texto del SQL, no lo ejecuta: así se puede inspeccionar,
+loguear o mostrar antes de correrlo.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from textwrap import indent
+
+import yaml
+
+RUTA_CAPA = Path(__file__).resolve().parent.parent / "semantica" / "capa_semantica.yaml"
+
+# Lista cerrada: las condiciones llegan del agente y no tienen que poder
+# meter SQL arbitrario por el operador.
+OPERADORES = {">", ">=", "<", "<=", "=", "<>"}
+
+@lru_cache
+def cargar_capa(ruta=RUTA_CAPA):
+    """Lee el YAML una sola vez por ruta: no cambia durante la ejecución."""
+    with open(ruta, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+# ---------------------------------------------------------------------------
+# Función pública
+# ---------------------------------------------------------------------------
+def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
+                   condiciones=None, orden=None, limite=None, capa=None):
+    """Devuelve el SQL que calcula `metrica` cortada por `dimensiones` en `periodo`.
+
+    - dimensiones: nombres de la sección dimensiones del YAML.
+    - periodo: nombre de la sección periodos del YAML.
+    - filtros: {dimension: valor o lista de valores}, ej. {"moneda": "UYU"}.
+    - condiciones: [(columna, operador, valor)] sobre el resultado ya agregado,
+      ej. [("intentos", ">=", 100)]. Es el HAVING de los rankings con mínimo de volumen.
+    - orden: [(columna, "desc"|"asc")]. Siempre se agregan las dimensiones como
+      desempate, que es la convención de rankings.
+    - limite: cantidad máxima de filas.
+    Las columnas del resultado son las dimensiones más las de la métrica
+    (ver columnas_de_salida).
+    """
+    capa = capa or cargar_capa()
+    _existe(capa, "metricas", metrica)
+    _existe(capa, "periodos", periodo)
+    dims = list(dimensiones)
+    filtros = dict(filtros or {})
+    for d in list(dims) + list(filtros):
+        _existe(capa, "dimensiones", d)
+
+    # Regla de moneda: un monto sin moneda es un número sin sentido. Si nadie
+    # eligió una moneda con un filtro, se abre por moneda en vez de sumar UYU y USD.
+    if _requiere_moneda(capa, metrica) and "moneda" not in dims and "moneda" not in filtros:
+        dims.insert(0, "moneda")
+
+    def_metrica = capa["metricas"][metrica]
+    for d in def_metrica.get("dimensiones_obligatorias", []):
+        if d not in dims:
+            raise ValueError(f"La métrica '{metrica}' necesita la dimensión '{d}'.")
+
+    rango = _rango(capa["periodos"][periodo])
+    cuerpo = _sql_metrica(capa, metrica, dims, rango, filtros, [], periodo)
+
+    columnas = dims + columnas_de_salida(capa, metrica)
+    sql = f"SELECT *\nFROM (\n{indent(cuerpo, '    ')}\n) AS resultado"
+
+    if condiciones:
+        partes = []
+        for columna, operador, valor in condiciones:
+            _columna_valida(columna, columnas)
+            if operador not in OPERADORES:
+                raise ValueError(f"Operador no permitido: {operador}. Permitidos: {sorted(OPERADORES)}")
+            partes.append(f"{columna} {operador} {_literal(valor)}")
+        sql += "\nWHERE " + "\n  AND ".join(partes)
+
+    claves = []
+    for columna, sentido in (orden or []):
+        _columna_valida(columna, columnas)
+        if sentido.lower() not in ("asc", "desc"):
+            raise ValueError(f"Sentido de orden no válido: {sentido}")
+        # NULLS LAST: un grupo sin dato no tiene que ganar un ranking.
+        claves.append(f"{columna} {sentido.upper()} NULLS LAST")
+    claves += [d for d in dims if d not in [c for c, _ in (orden or [])]]
+    if claves:
+        sql += "\nORDER BY " + ", ".join(claves)
+    if limite is not None:
+        sql += f"\nLIMIT {int(limite)}"
+    return sql
+
+
+def columnas_de_salida(capa, metrica):
+    """Columnas de valores que devuelve una métrica (además de las dimensiones).
+
+    Los ratios devuelven también numerador y denominador, y las derivadas el
+    valor de referencia: así se pueden poner mínimos de volumen ("al menos 100
+    intentos") y se ve de dónde sale cada número.
+    """
+    m = capa["metricas"][metrica]
+    if m["tipo"] == "simple":
+        return [metrica]
+    if m["tipo"] == "ratio":
+        return [m["numerador"], m["denominador"], metrica]
+    base = m["metrica_base"]
+    return columnas_de_salida(capa, base) + [f"{base}_referencia", metrica]
+
+
+# ---------------------------------------------------------------------------
+# Armado por tipo de métrica. Cada función devuelve un SELECT con columnas
+# dims + columnas_de_salida(metrica), para que se puedan anidar entre sí.
+# ---------------------------------------------------------------------------
+def _sql_metrica(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
+    tipo = capa["metricas"][nombre]["tipo"]
+    if tipo == "simple":
+        return _sql_simple(capa, nombre, dims, rango, filtros, filtros_extra)
+    if tipo == "ratio":
+        return _sql_ratio(capa, nombre, dims, rango, filtros, filtros_extra, periodo)
+    if tipo == "derivada":
+        return _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo)
+    raise ValueError(f"Tipo de métrica desconocido: {tipo}")
+
+
+def _sql_simple(capa, nombre, dims, rango, filtros, filtros_extra):
+    m = capa["metricas"][nombre]
+    modelo = capa["modelos"][m["modelo"]]
+    columna_fecha = modelo["columna_fecha"]
+    for d in dims + list(filtros):
+        if d not in modelo["dimensiones"]:
+            raise ValueError(f"La dimensión '{d}' no está disponible para la métrica '{nombre}' "
+                             f"(modelo {m['modelo']}).")
+
+    def dim_sql(d):
+        return capa["dimensiones"][d]["sql"].replace("{fecha}", columna_fecha)
+
+    desde, hasta = rango
+    condiciones = list(m.get("filtros_obligatorios", [])) + list(filtros_extra)
+    condiciones += [f"{columna_fecha} >= ({desde})", f"{columna_fecha} < ({hasta})"]
+    for d, valor in filtros.items():
+        if isinstance(valor, (list, tuple)):
+            condiciones.append(f"{dim_sql(d)} IN ({', '.join(_literal(v) for v in valor)})")
+        else:
+            condiciones.append(f"{dim_sql(d)} = {_literal(valor)}")
+
+    select = [f"{dim_sql(d)} AS {d}" for d in dims] + [f"{m['expresion']} AS {nombre}"]
+    sql = ("SELECT " + ",\n       ".join(select)
+           + "\nFROM " + modelo["desde"].strip().replace("\n", "\n     ")
+           + "\nWHERE " + "\n  AND ".join(condiciones))
+    if dims:
+        sql += "\nGROUP BY " + ", ".join(str(i + 1) for i in range(len(dims)))
+    return sql
+
+
+def _sql_ratio(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
+    m = capa["metricas"][nombre]
+    # Los filtros obligatorios del ratio (ej. madurez de contracargos) bajan a las
+    # dos partes: si solo se filtrara una, numerador y denominador medirían
+    # poblaciones distintas.
+    extra = list(filtros_extra) + list(m.get("filtros_obligatorios", []))
+    num, den = m["numerador"], m["denominador"]
+    sql_num = _sql_metrica(capa, num, dims, rango, filtros, extra, periodo)
+    sql_den = _sql_metrica(capa, den, dims, rango, filtros, extra, periodo)
+
+    # Se parte del denominador (LEFT JOIN): un grupo con intentos pero sin
+    # rechazos tiene que aparecer con tasa 0, no desaparecer.
+    select = [f"d.{d}" for d in dims]
+    select += [f"COALESCE(n.{num}, 0) AS {num}", f"d.{den}",
+               f"CAST(COALESCE(n.{num}, 0) AS DOUBLE) / NULLIF(d.{den}, 0) AS {nombre}"]
+    return ("SELECT " + ",\n       ".join(select)
+            + f"\nFROM (\n{indent(sql_den, '    ')}\n) AS d"
+            + f"\nLEFT JOIN (\n{indent(sql_num, '    ')}\n) AS n ON {_cruce('n', 'd', dims)}")
+
+
+def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
+    m = capa["metricas"][nombre]
+    base = m["metrica_base"]
+    cols_base = columnas_de_salida(capa, base)
+    comparacion = m["comparacion"]
+
+    if comparacion == "periodo_anterior":
+        def_periodo = capa["periodos"][periodo]
+        if "anterior" not in def_periodo:
+            raise ValueError(f"El período '{periodo}' no tiene período anterior definido.")
+        sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
+        sql_r = _sql_metrica(capa, base, dims, _rango(def_periodo["anterior"]), filtros,
+                             filtros_extra, periodo)
+        # FULL OUTER JOIN: un rubro que vendió solo en uno de los dos períodos
+        # tiene que aparecer igual (con el otro valor nulo).
+        select = [f"COALESCE(a.{d}, r.{d}) AS {d}" for d in dims]
+        select += [f"a.{c}" for c in cols_base] + [f"r.{base} AS {base}_referencia"]
+        comparado = ("SELECT " + ",\n       ".join(select)
+                     + f"\nFROM (\n{indent(sql_a, '    ')}\n) AS a"
+                     + f"\nFULL OUTER JOIN (\n{indent(sql_r, '    ')}\n) AS r ON {_cruce('a', 'r', dims)}")
+
+    elif comparacion == "promedio_mismo_dia_4_semanas":
+        # Se calcula la serie diaria desde 28 días antes del período, para tener
+        # las 4 semanas de referencia del primer día.
+        desde, hasta = rango
+        sql_serie = _sql_metrica(capa, base, dims, (f"({desde}) - 28", hasta), filtros,
+                                 filtros_extra, periodo)
+        otras = [d for d in dims if d != "fecha"]
+        cruce = ["date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)"]
+        cruce += [f"p.{d} IS NOT DISTINCT FROM a.{d}" for d in otras]
+        select = [f"a.{d}" for d in dims] + [f"a.{c}" for c in cols_base]
+        select += [f"AVG(p.{base}) AS {base}_referencia"]
+        comparado = (f"WITH serie AS (\n{indent(sql_serie, '    ')}\n)\n"
+                     "SELECT " + ",\n       ".join(select)
+                     + "\nFROM serie a\nJOIN serie p ON " + "\n         AND ".join(cruce)
+                     + f"\nWHERE a.fecha >= ({desde}) AND a.fecha < ({hasta})"
+                     + "\nGROUP BY ALL")
+
+    elif comparacion == "total_del_periodo":
+        # La referencia es la misma métrica sin cortar. Si se abrió por moneda,
+        # la referencia también, para no comparar contra un total mezclado.
+        dims_ref = [d for d in dims if d == "moneda"]
+        sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
+        sql_r = _sql_metrica(capa, base, dims_ref, rango, filtros, filtros_extra, periodo)
+        select = [f"a.{d}" for d in dims] + [f"a.{c}" for c in cols_base]
+        select += [f"r.{base} AS {base}_referencia"]
+        comparado = ("SELECT " + ",\n       ".join(select)
+                     + f"\nFROM (\n{indent(sql_a, '    ')}\n) AS a"
+                     + f"\nJOIN (\n{indent(sql_r, '    ')}\n) AS r ON {_cruce('a', 'r', dims_ref)}")
+    else:
+        raise ValueError(f"Comparación desconocida: {comparacion}")
+
+    formula = (m["formula"].replace("{actual}", base)
+               .replace("{referencia}", f"{base}_referencia"))
+    return f"SELECT *,\n       {formula} AS {nombre}\nFROM (\n{indent(comparado, '    ')}\n) AS c"
+
+
+# ---------------------------------------------------------------------------
+# Auxiliares
+# ---------------------------------------------------------------------------
+def _requiere_moneda(capa, nombre):
+    m = capa["metricas"][nombre]
+    if m["tipo"] == "derivada":
+        return _requiere_moneda(capa, m["metrica_base"])
+    if m.get("moneda") == "separar":
+        return True
+    if m["tipo"] == "ratio":
+        return _requiere_moneda(capa, m["numerador"]) or _requiere_moneda(capa, m["denominador"])
+    return False
+
+
+def _rango(def_periodo):
+    return def_periodo["desde"].strip(), def_periodo["hasta"].strip()
+
+
+def _cruce(a, b, dims):
+    # IS NOT DISTINCT FROM y no "=": con "=" un grupo con dimensión nula no cruza nunca.
+    if not dims:
+        return "TRUE"
+    return " AND ".join(f"{a}.{d} IS NOT DISTINCT FROM {b}.{d}" for d in dims)
+
+
+def _literal(valor):
+    if isinstance(valor, bool):
+        raise ValueError("Valores booleanos no soportados en filtros.")
+    if isinstance(valor, (int, float)):
+        return str(valor)
+    # Comillas simples escapadas: el valor llega de afuera y no puede cerrar el string.
+    return "'" + str(valor).replace("'", "''") + "'"
+
+
+def _existe(capa, seccion, nombre):
+    if nombre not in capa[seccion]:
+        raise ValueError(f"'{nombre}' no existe en {seccion}. Opciones: {sorted(capa[seccion])}")
+
+
+def _columna_valida(columna, columnas):
+    if columna not in columnas:
+        raise ValueError(f"Columna '{columna}' no está en el resultado. Columnas: {columnas}")

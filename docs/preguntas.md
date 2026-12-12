@@ -11,25 +11,11 @@ preguntas consultando los datos. **Estado: set v1 cerrado, 14 preguntas
 - **Difícil**: hay que aplicar una definición que no es obvia (qué es "anormal",
   qué períodos son comparables), o la lógica temporal tiene una trampa.
 
-## Convenciones (para que cada pregunta tenga una sola respuesta correcta)
+## Convenciones
 
-- **Períodos**: "ayer" es el día calendario anterior. "Semana pasada" va de lunes a domingo.
-  "Mes pasado" es el último mes calendario cerrado. "Este mes a la fecha" va desde el día 1 hasta ayer
-  inclusive, porque hoy todavía está incompleto.
-- **Moneda**: los montos en UYU y en USD se reportan por separado y nunca se suman sin convertir.
-  Cuando una pregunta dice "en UYU", se consideran solo las transacciones en UYU.
-- **Facturación**: suma de montos de transacciones **aprobadas**.
-- **Tasa de rechazo**: rechazadas / total de intentos (aprobadas + rechazadas), por cantidad.
-- **Compra en cuotas**: transacción aprobada con `cuotas > 1`.
-- **Contracargos**:
-  - Las **tasas** de contracargo se calculan por **fecha de compra** de la transacción
-    original, no por fecha de recepción del contracargo. Así cada contracargo queda asignado al
-    período en que se generó el riesgo. Por eso los meses más recientes muestran tasas incompletas:
-    los contracargos de esas compras todavía pueden llegar.
-  - Una compra está **madura** cuando tiene más de 90 días (la demora máxima de un contracargo).
-    Las tasas de riesgo por comercio se miden solo sobre compras maduras.
-  - Los **conteos de contracargos recibidos** ("cuántos llegaron") usan la fecha de recepción.
-- **Rankings**: se ordenan de mayor a menor. Si hay empate, gana el menor `comercio_id`.
+Las convenciones (períodos, fecha de referencia, monedas, facturación, tasas,
+contracargos y rankings) viven en una sola fuente de verdad: la sección
+`convenciones` de [`semantica/capa_semantica.yaml`](../semantica/capa_semantica.yaml).
 
 ## Preguntas candidatas
 

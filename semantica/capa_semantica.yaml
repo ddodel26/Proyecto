@@ -1,0 +1,430 @@
+# Capa semántica del agente de medios de pago.
+#
+# Es el "diccionario oficial": define CÓMO se calcula cada cosa, nunca resultados.
+# Única fuente de verdad para las convenciones de negocio (docs/preguntas.md solo
+# apunta acá). src/semantica.py lee este archivo y arma el SQL.
+#
+# Estructura:
+#   convenciones  reglas de negocio generales (períodos, monedas, contracargos...)
+#   tablas        diccionario de datos: tablas y columnas en lenguaje de negocio
+#   modelos       tabla base + joins sobre la que se calculan las métricas
+#   dimensiones   por qué se puede cortar una métrica
+#   periodos      ventanas de fecha con nombre ("mes pasado", "ayer"...)
+#   metricas      tipos simple, ratio y derivada
+
+version: 1
+
+# ---------------------------------------------------------------------------
+# Convenciones
+# ---------------------------------------------------------------------------
+convenciones:
+  fecha_referencia: >
+    Todo cálculo relativo ("ayer", "mes pasado") se hace contra la variable de
+    DuckDB `hoy`, no contra la fecha del sistema, para que las respuestas sean
+    reproducibles. Antes de correr cualquier consulta: SET VARIABLE hoy = DATE 'AAAA-MM-DD'.
+    Hoy nunca se incluye en un período porque todavía está incompleto.
+  periodos: >
+    "Ayer" es el día calendario anterior a hoy. "Semana pasada" va de lunes a
+    domingo de la semana anterior a la de hoy. "Mes pasado" es el último mes
+    calendario cerrado. "Este mes a la fecha" va del día 1 hasta ayer inclusive.
+    Todos los períodos son intervalos semiabiertos [desde, hasta): así el último
+    día entra completo hasta las 23:59:59 sin depender de la precisión de la hora.
+  monedas: >
+    Los montos en UYU y en USD se reportan por separado y nunca se suman sin
+    convertir (no hay tabla de cotizaciones). Cuando una pregunta dice "en UYU",
+    se consideran solo las transacciones en UYU. Las cantidades y las tasas por
+    cantidad sí mezclan monedas.
+  facturacion: Suma de montos de transacciones aprobadas.
+  tasa_rechazo: Rechazadas / total de intentos (aprobadas + rechazadas), por cantidad.
+  compra_en_cuotas: Transacción aprobada con cuotas > 1 (1 cuota es pago contado).
+  contracargos: >
+    Las TASAS de contracargo se calculan por fecha de compra de la transacción
+    original, no por fecha de recepción del contracargo: así cada contracargo
+    queda en el período en que se generó el riesgo. Una compra está "madura"
+    cuando tiene más de 90 días (la demora máxima de un contracargo); las tasas
+    de riesgo se miden solo sobre compras maduras, porque las recientes todavía
+    pueden recibir contracargos y su tasa daría artificialmente baja.
+    Los CONTEOS de contracargos recibidos ("cuántos llegaron") usan la fecha de recepción.
+  tasas_en_proporcion: >
+    Las métricas de tipo ratio y las variaciones se devuelven como proporción
+    (0,0929 = 9,29%). Multiplicar por 100 es tarea de la presentación.
+  rankings: >
+    Se ordenan de mayor a menor. Si hay empate, gana el menor valor de las
+    dimensiones (por ejemplo, el menor comercio_id).
+
+# ---------------------------------------------------------------------------
+# Diccionario de datos
+# ---------------------------------------------------------------------------
+tablas:
+  transacciones:
+    descripcion: >
+      Un registro por intento de compra con tarjeta, aprobado o rechazado. Es la
+      tabla de hechos principal. Un rechazo no es una venta: casi toda métrica
+      de montos exige estado = 'aprobada'.
+    columnas:
+      transaccion_id: Identificador único del intento de compra.
+      fecha_hora: Fecha y hora de la autorización (hora local, sin zona horaria).
+      tarjeta_id: Tarjeta con la que se pagó. Reservada para el modelo de fraude (v2).
+      cliente_id: Titular de la tarjeta; un cliente puede tener tarjetas adicionales. Reservada para la v2.
+      comercio_id: Comercio donde se hizo la compra. Se cruza con comercios.
+      monto: Importe de la compra en su moneda original (columna moneda). Nunca sumar UYU con USD.
+      moneda: Moneda de la compra, UYU o USD.
+      cuotas: Cantidad de cuotas, de 1 a 12. 1 = pago contado.
+      estado: aprobada o rechazada.
+      codigo_rechazo: Motivo del rechazo (ver codigos_rechazo). Nulo si fue aprobada.
+  comercios:
+    descripcion: Comercios adheridos donde se puede pagar con la tarjeta.
+    columnas:
+      comercio_id: Identificador del comercio.
+      nombre: Nombre de fantasía del comercio.
+      rubro: Rubro de actividad (Supermercados, Farmacias, Turismo, etc.).
+  codigos_rechazo:
+    descripcion: Catálogo de códigos de respuesta de rechazo del autorizador.
+    columnas:
+      codigo: Código de rechazo, texto de 2 dígitos (por ejemplo '05', '51'). Es texto, no número.
+      descripcion: Significado del código (Fondos insuficientes, Emisor no disponible...).
+  contracargos:
+    descripcion: >
+      Un registro por contracargo recibido: el titular desconoce o reclama una
+      compra aprobada. Llegan entre 5 y 90 días después de la compra.
+    columnas:
+      contracargo_id: Identificador del contracargo.
+      transaccion_id: Compra original reclamada. Se cruza con transacciones.
+      fecha_recepcion: Día en que se recibió el contracargo (sin hora).
+      codigo_motivo: Motivo del reclamo (ver motivos_contracargo).
+      monto: >
+        Importe reclamado, en la moneda de la transacción original (la moneda
+        sale de transacciones). Puede ser menor al de la compra: hay contracargos parciales.
+  motivos_contracargo:
+    descripcion: Catálogo de motivos de contracargo.
+    columnas:
+      codigo: Código del motivo (C01, C02...).
+      descripcion: Significado del motivo (fraude, mercadería no recibida...).
+
+# ---------------------------------------------------------------------------
+# Modelos: tabla base + joins. Los alias (t, c, r, cb, m) son fijos porque las
+# expresiones de métricas y dimensiones los usan.
+# ---------------------------------------------------------------------------
+modelos:
+  transacciones:
+    descripcion: Intentos de compra con su comercio y su código de rechazo.
+    desde: |
+      transacciones t
+      LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+      LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+    columna_fecha: t.fecha_hora
+    dimensiones: [fecha, mes, dia_semana, franja_hora, moneda, rubro, comercio_id,
+                  comercio_nombre, codigo_rechazo, codigo_rechazo_descripcion, cuotas]
+  contracargos_por_recepcion:
+    descripcion: Contracargos fechados por el día en que se RECIBIERON. Para conteos operativos.
+    desde: |
+      contracargos cb
+      JOIN transacciones t              ON t.transaccion_id = cb.transaccion_id
+      LEFT JOIN comercios c             ON c.comercio_id = t.comercio_id
+      LEFT JOIN motivos_contracargo m   ON m.codigo = cb.codigo_motivo
+    columna_fecha: cb.fecha_recepcion
+    dimensiones: [fecha, mes, moneda, rubro, comercio_id, comercio_nombre,
+                  motivo_contracargo, motivo_contracargo_descripcion]
+  contracargos_por_compra:
+    descripcion: Contracargos fechados por el día de la COMPRA original. Para tasas de riesgo.
+    desde: |
+      contracargos cb
+      JOIN transacciones t              ON t.transaccion_id = cb.transaccion_id
+      LEFT JOIN comercios c             ON c.comercio_id = t.comercio_id
+      LEFT JOIN motivos_contracargo m   ON m.codigo = cb.codigo_motivo
+    columna_fecha: t.fecha_hora
+    dimensiones: [fecha, mes, moneda, rubro, comercio_id, comercio_nombre,
+                  motivo_contracargo, motivo_contracargo_descripcion]
+
+# ---------------------------------------------------------------------------
+# Dimensiones. {fecha} se reemplaza por la columna_fecha del modelo: "fecha" de
+# un contracargo recibido es la de recepción, y la de una compra es la de compra.
+# ---------------------------------------------------------------------------
+dimensiones:
+  fecha:
+    descripcion: Día calendario (según la fecha del modelo).
+    sql: CAST({fecha} AS DATE)
+  mes:
+    descripcion: Primer día del mes calendario.
+    sql: CAST(date_trunc('month', {fecha}) AS DATE)
+  dia_semana:
+    descripcion: Nombre del día de la semana, en inglés (Monday, Tuesday...).
+    sql: dayname({fecha})
+  franja_hora:
+    descripcion: Hora reloj de un día concreto (ej. 2026-11-20 20:00 = de 20:00 a 20:59 de ese día), no "todas las 20 h".
+    sql: date_trunc('hour', {fecha})
+  moneda:
+    descripcion: Moneda de la transacción (en contracargos, la de la compra original).
+    sql: t.moneda
+  rubro:
+    descripcion: Rubro del comercio.
+    sql: c.rubro
+  comercio_id:
+    descripcion: Identificador del comercio. Incluirlo siempre en rankings de comercios (es el desempate).
+    sql: t.comercio_id
+  comercio_nombre:
+    descripcion: Nombre del comercio. Para mostrar; agrupar junto con comercio_id.
+    sql: c.nombre
+  codigo_rechazo:
+    descripcion: Código de rechazo. Solo tiene sentido con métricas de rechazos (en aprobadas es nulo).
+    sql: t.codigo_rechazo
+  codigo_rechazo_descripcion:
+    descripcion: Descripción del código de rechazo.
+    sql: r.descripcion
+  cuotas:
+    descripcion: Cantidad de cuotas de la compra (1 = contado).
+    sql: t.cuotas
+  motivo_contracargo:
+    descripcion: Código del motivo de contracargo.
+    sql: cb.codigo_motivo
+  motivo_contracargo_descripcion:
+    descripcion: Descripción del motivo de contracargo.
+    sql: m.descripcion
+
+# ---------------------------------------------------------------------------
+# Períodos: intervalos semiabiertos [desde, hasta) en fechas. "anterior" es el
+# período contra el que se compara en una métrica derivada de tipo
+# periodo_anterior (el agente no tiene que inventar qué es "el mes anterior").
+# ---------------------------------------------------------------------------
+periodos:
+  ayer:
+    descripcion: Día calendario anterior a hoy.
+    desde: getvariable('hoy') - 1
+    hasta: getvariable('hoy')
+    anterior:
+      descripcion: Anteayer.
+      desde: getvariable('hoy') - 2
+      hasta: getvariable('hoy') - 1
+  semana_pasada:
+    descripcion: Lunes a domingo de la semana anterior a la de hoy.
+    desde: CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)
+    hasta: CAST(date_trunc('week', getvariable('hoy')) AS DATE)
+    anterior:
+      descripcion: Lunes a domingo de dos semanas atrás.
+      desde: CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 14 DAY AS DATE)
+      hasta: CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)
+  mes_pasado:
+    descripcion: Último mes calendario cerrado.
+    desde: CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE)
+    hasta: CAST(date_trunc('month', getvariable('hoy')) AS DATE)
+    anterior:
+      descripcion: El mes calendario anterior al mes pasado.
+      desde: CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 2 MONTH AS DATE)
+      hasta: CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE)
+  mes_a_la_fecha:
+    descripcion: Del día 1 del mes de hoy hasta ayer inclusive.
+    desde: CAST(date_trunc('month', getvariable('hoy')) AS DATE)
+    hasta: getvariable('hoy')
+    anterior:
+      # Misma cantidad de días desde el 1 del mes anterior, NO el mes anterior
+      # completo: comparar 28 días contra 31 mostraría una caída que no existe.
+      descripcion: Los mismos días (misma cantidad, desde el día 1) del mes anterior.
+      desde: CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE)
+      hasta: >-
+        CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE)
+        + CAST(getvariable('hoy') - CAST(date_trunc('month', getvariable('hoy')) AS DATE) AS INTEGER)
+  ventana_madura_90d:
+    descripcion: >
+      Compras de los 90 días que terminan 90 días antes de hoy: desde hoy - 180
+      hasta hoy - 91 inclusive. Es la ventana estándar para tasas de contracargo.
+    desde: getvariable('hoy') - 180
+    hasta: getvariable('hoy') - 90
+
+# ---------------------------------------------------------------------------
+# Métricas
+#   simple:   expresion + modelo + filtros_obligatorios
+#   ratio:    numerador / denominador, referencias a otras métricas (pueden venir
+#             de modelos distintos); cada parte se calcula con su propio modelo y
+#             su propia columna de fecha, y se cruzan por las dimensiones.
+#   derivada: se calcula a partir de otra métrica (metrica_base) contra una
+#             referencia; en la formula, {actual} y {referencia}.
+#             comparacion: periodo_anterior | promedio_mismo_dia_4_semanas | total_del_periodo
+#   moneda:   separar (montos: se abre por moneda si no se filtra una) | indistinta
+# ---------------------------------------------------------------------------
+metricas:
+
+  # ---- Simples ------------------------------------------------------------
+  facturacion:
+    tipo: simple
+    descripcion: Cuánto se vendió. Suma de montos de las compras aprobadas.
+    modelo: transacciones
+    expresion: SUM(t.monto)
+    filtros_obligatorios: ["t.estado = 'aprobada'"]
+    moneda: separar
+    trampas:
+      - Sumar las rechazadas infla la venta con intentos que no se cobraron.
+      - Sumar UYU con USD da un número sin sentido.
+
+  transacciones_aprobadas:
+    tipo: simple
+    descripcion: Cantidad de compras aprobadas.
+    modelo: transacciones
+    expresion: COUNT(*)
+    filtros_obligatorios: ["t.estado = 'aprobada'"]
+    moneda: indistinta
+    trampas:
+      - COUNT(*) sin filtrar estado cuenta intentos, no compras.
+
+  intentos:
+    tipo: simple
+    descripcion: Cantidad de intentos de compra, aprobados más rechazados.
+    modelo: transacciones
+    expresion: COUNT(*)
+    filtros_obligatorios: []
+    moneda: indistinta
+    trampas:
+      - Es el denominador de la tasa de rechazo; no confundir con transacciones_aprobadas.
+
+  transacciones_rechazadas:
+    tipo: simple
+    descripcion: Cantidad de intentos rechazados.
+    modelo: transacciones
+    expresion: COUNT(*)
+    filtros_obligatorios: ["t.estado = 'rechazada'"]
+    moneda: indistinta
+    trampas:
+      - Un mismo cliente puede reintentar varias veces; se cuentan intentos, no clientes.
+
+  compras_en_cuotas:
+    tipo: simple
+    descripcion: Cantidad de compras aprobadas en más de una cuota.
+    modelo: transacciones
+    expresion: COUNT(*)
+    filtros_obligatorios: ["t.estado = 'aprobada'", "t.cuotas > 1"]
+    moneda: indistinta
+    trampas:
+      - cuotas = 1 es contado, no "en 1 cuota".
+
+  promedio_cuotas:
+    tipo: simple
+    descripcion: Promedio de cuotas de las compras en cuotas (excluye las de contado).
+    modelo: transacciones
+    expresion: AVG(t.cuotas)
+    filtros_obligatorios: ["t.estado = 'aprobada'", "t.cuotas > 1"]
+    moneda: indistinta
+    trampas:
+      - Incluir las de 1 cuota baja el promedio y responde otra pregunta.
+      - Es un promedio simple por compra, no ponderado por monto.
+
+  contracargos_recibidos:
+    tipo: simple
+    descripcion: Cantidad de contracargos que llegaron en el período (por fecha de recepción).
+    modelo: contracargos_por_recepcion
+    expresion: COUNT(*)
+    filtros_obligatorios: []
+    moneda: indistinta
+    trampas:
+      - No sirve para medir riesgo de un período; para eso está tasa_contracargo (por fecha de compra).
+
+  monto_contracargos_recibidos:
+    tipo: simple
+    descripcion: Importe reclamado en los contracargos que llegaron en el período.
+    modelo: contracargos_por_recepcion
+    expresion: SUM(cb.monto)
+    filtros_obligatorios: []
+    moneda: separar
+    trampas:
+      - La moneda es la de la transacción original; el contracargo no tiene moneda propia.
+      - Usar cb.monto, no t.monto: hay contracargos parciales.
+
+  compras_con_contracargo:
+    tipo: simple
+    descripcion: Cantidad de compras aprobadas que recibieron al menos un contracargo, por fecha de compra.
+    modelo: contracargos_por_compra
+    expresion: COUNT(DISTINCT t.transaccion_id)
+    filtros_obligatorios: ["t.estado = 'aprobada'"]
+    moneda: indistinta
+    trampas:
+      - Se fecha por la compra, no por la recepción.
+      - Las compras de los últimos 90 días todavía pueden recibir contracargos.
+
+  # ---- Ratios -------------------------------------------------------------
+  ticket_promedio:
+    tipo: ratio
+    descripcion: Importe promedio por compra aprobada.
+    numerador: facturacion
+    denominador: transacciones_aprobadas
+    moneda: separar
+    trampas:
+      - Promediar UYU con USD no tiene sentido; se abre por moneda.
+
+  tasa_rechazo:
+    tipo: ratio
+    descripcion: Proporción de intentos que fueron rechazados, por cantidad.
+    numerador: transacciones_rechazadas
+    denominador: intentos
+    moneda: indistinta
+    trampas:
+      - El denominador son los intentos, no las aprobadas.
+      - En rankings por comercio, exigir un mínimo de intentos (ej. 100) para no premiar al que tuvo 3 intentos y 2 rechazos.
+
+  pct_en_cuotas:
+    tipo: ratio
+    descripcion: Proporción de compras aprobadas que fueron en cuotas, por cantidad.
+    numerador: compras_en_cuotas
+    denominador: transacciones_aprobadas
+    moneda: indistinta
+    trampas:
+      - Es por cantidad, no por monto (por monto daría mucho más alto).
+
+  tasa_contracargo:
+    tipo: ratio
+    descripcion: >
+      Proporción de compras aprobadas que recibieron contracargo, por fecha de
+      compra y solo sobre compras maduras (más de 90 días).
+    numerador: compras_con_contracargo
+    denominador: transacciones_aprobadas
+    # Se aplica a numerador y denominador: una compra con menos de 90 días no
+    # entra en ninguno de los dos, aunque el período pedido la incluya.
+    filtros_obligatorios: ["t.fecha_hora < getvariable('hoy') - 90"]
+    moneda: indistinta
+    trampas:
+      - Fechar por recepción mezcla riesgos de períodos distintos.
+      - Incluir compras recientes da una tasa artificialmente baja.
+      - En rankings por comercio, exigir un mínimo de compras aprobadas (ej. 500).
+
+  # ---- Derivadas ----------------------------------------------------------
+  variacion_facturacion:
+    tipo: derivada
+    descripcion: Variación relativa de la facturación contra el período anterior (ver "anterior" en cada período).
+    metrica_base: facturacion
+    comparacion: periodo_anterior
+    formula: ({actual} - {referencia}) / {referencia}
+    trampas:
+      - Mes a la fecha se compara contra los mismos días del mes anterior, no contra el mes completo.
+      - Es una proporción (0,0971 = 9,71%).
+
+  aumento_facturacion:
+    tipo: derivada
+    descripcion: Diferencia en monto de la facturación contra el período anterior.
+    metrica_base: facturacion
+    comparacion: periodo_anterior
+    formula: '{actual} - {referencia}'
+    trampas:
+      - En monto, no en %, para que un rubro chico no gane por tener base baja.
+      - Si un grupo no tuvo ventas en uno de los dos períodos, el resultado es nulo.
+
+  desvio_facturacion_vs_4_semanas:
+    tipo: derivada
+    descripcion: >
+      Desvío relativo de la facturación de cada día contra el promedio del mismo
+      día de la semana en las 4 semanas anteriores (7, 14, 21 y 28 días antes).
+    metrica_base: facturacion
+    comparacion: promedio_mismo_dia_4_semanas
+    formula: '{actual} / {referencia} - 1'
+    dimensiones_obligatorias: [fecha]
+    trampas:
+      - Comparar contra el promedio de todos los días mezcla fines de semana con días hábiles.
+      - Si alguno de esos 4 días no tuvo ventas, el promedio es sobre los días que sí tuvieron.
+
+  tasa_rechazo_vs_total_periodo:
+    tipo: derivada
+    descripcion: >
+      Cuántas veces es la tasa de rechazo de cada grupo (ej. cada franja horaria)
+      respecto de la tasa de rechazo de todo el período. 2 = el doble.
+    metrica_base: tasa_rechazo
+    comparacion: total_del_periodo
+    formula: '{actual} / {referencia}'
+    trampas:
+      - La tasa de referencia incluye al propio grupo.
+      - Exigir un mínimo de intentos por grupo (ej. 50).
