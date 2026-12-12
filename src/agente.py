@@ -51,15 +51,33 @@ PRECIOS_USD_POR_MILLON = {
     "gemini-3.6-flash": (0.75, 3.75),
 }
 
-SYSTEM_PROMPT = f"""Sos un analista de datos de medios de pago (tarjetas de crédito en Uruguay).
+def armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt=False):
+    """El prompt se arma al arrancar: el rango de datos sale de la base, no de un
+    texto fijo, para que siga siendo cierto si se regeneran los datos."""
+    if capa_en_prompt:
+        inicio = ("- Abajo tenés un resumen de la capa semántica. Usá listar_capa solo si\n"
+                  "  necesitás más detalle. No inventes fórmulas: cada métrica ya define cómo se calcula.")
+        anexo = "\n" + resumen_capa_compacto()
+    else:
+        inicio = ("- Empezá con listar_capa para ver qué métricas, dimensiones y períodos existen.\n"
+                  "  No inventes fórmulas: cada métrica ya define cómo se calcula.")
+        anexo = ""
+    return PLANTILLA_PROMPT.format(
+        hoy=f"{FECHA_REFERENCIA:%d/%m/%Y}",
+        desde=f"{datos_desde:%d/%m/%Y}", hasta=f"{datos_hasta:%d/%m/%Y}",
+        inicio=inicio) + anexo
+
+
+PLANTILLA_PROMPT = """Sos un analista de datos de medios de pago (tarjetas de crédito en Uruguay).
 Contestás preguntas de negocio usando SOLO los datos que devuelven tus herramientas.
 
-Fecha de hoy: {FECHA_REFERENCIA:%d/%m/%Y}. "Ayer", "la semana pasada" o "el mes pasado"
+Fecha de hoy: {hoy}. "Ayer", "la semana pasada" o "el mes pasado"
 se cuentan desde esa fecha, y las herramientas ya la usan.
+Hay datos de transacciones desde el {desde} hasta el {hasta}. Si te piden algo
+fuera de ese rango, decí que no hay datos y desde cuándo los hay.
 
 Cómo trabajar:
-- Empezá con listar_capa para ver qué métricas, dimensiones y períodos existen.
-  No inventes fórmulas: cada métrica ya define cómo se calcula.
+{inicio}
 - Después usá consultar_metrica. Si una pregunta necesita varias métricas, hacé
   varias consultas.
 - Si una herramienta devuelve un error, leelo: puede indicar parámetros mal
@@ -77,6 +95,21 @@ Cómo responder:
   porcentaje con dos decimales (9,29 %).
 - Aclará en una línea qué período y qué criterio usaste.
 """
+
+
+def resumen_capa_compacto():
+    """Versión corta de listar_capa para el system prompt: una línea por cosa."""
+    capa = cargar_capa()
+    lineas = ["Métricas (nombre [tipo]: descripción → columnas del resultado):"]
+    for nombre, m in capa["metricas"].items():
+        lineas.append(f"- {nombre} [{m['tipo']}]: {m['descripcion'].strip()} → "
+                      f"{', '.join(columnas_de_salida(capa, nombre))}")
+    lineas.append("Dimensiones: " + ", ".join(capa["dimensiones"]))
+    lineas.append("Períodos:")
+    for nombre, per in capa["periodos"].items():
+        anterior = f" (anterior: {per['anterior']['descripcion']})" if "anterior" in per else ""
+        lineas.append(f"- {nombre}: {per['descripcion'].strip()}{anterior}")
+    return "\n".join(lineas)
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +266,10 @@ def ejecutar_herramienta(con, nombre, args, traza):
         return {"error": str(e)}
 
 
-def preguntar(pregunta, traza=False):
+def preguntar(pregunta, traza=False, capa_en_prompt=False):
+    """Contesta una pregunta. Devuelve un dict con modelo, respuesta, uso por
+    vuelta (tokens de entrada y salida) y pasos (cada herramienta pedida, con
+    sus parámetros y lo que recibió el modelo)."""
     load_dotenv()
     modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
     cliente = genai.Client()  # toma GEMINI_API_KEY del entorno
@@ -242,13 +278,18 @@ def preguntar(pregunta, traza=False):
     # escribir. Es la última barrera si algo se escapa.
     con = duckdb.connect(str(RUTA_DB), read_only=True)
     con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
+    datos_desde, datos_hasta = con.execute(
+        "SELECT CAST(MIN(fecha_hora) AS DATE), CAST(MAX(fecha_hora) AS DATE) FROM transacciones"
+    ).fetchone()
+    system_prompt = armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt)
 
-    config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT,
+    config = types.GenerateContentConfig(system_instruction=system_prompt,
                                          tools=declarar_herramientas())
     # El historial es la "memoria" del agente: el modelo no guarda nada entre
     # llamadas, así que en cada vuelta se le reenvía la conversación completa.
     historial = [types.Content(role="user", parts=[types.Part(text=pregunta)])]
     uso_por_vuelta = []
+    pasos = []
     respuesta_final = None
 
     if traza:
@@ -284,6 +325,8 @@ def preguntar(pregunta, traza=False):
             if traza:
                 print(f"  El modelo pide: {llamada.name}({json.dumps(args, ensure_ascii=False)})")
             resultado = ejecutar_herramienta(con, llamada.name, args, traza)
+            pasos.append({"vuelta": vuelta, "herramienta": llamada.name, "args": args,
+                          "resultado": resultado})
             if traza:
                 print(f"  Recibe: {_recortar(json.dumps(resultado, ensure_ascii=False))}")
             partes.append(types.Part(function_response=types.FunctionResponse(
@@ -295,7 +338,8 @@ def preguntar(pregunta, traza=False):
                            "respuesta final.)")
 
     con.close()
-    return modelo, respuesta_final, uso_por_vuelta
+    return {"modelo": modelo, "respuesta": respuesta_final, "uso": uso_por_vuelta,
+            "pasos": pasos}
 
 
 def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
@@ -307,13 +351,22 @@ def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
             return cliente.models.generate_content(model=modelo, contents=historial, config=config)
         except errors.ServerError as e:
             if intento == reintentos:
-                sys.exit(f"Error {e.code} del servidor de Gemini tras {reintentos} reintentos: {e.message}")
+                raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos} "
+                                   f"reintentos: {e.message}") from e
             espera = 5 * 2 ** intento
             if traza:
                 print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
             time.sleep(espera)
         except errors.APIError as e:
-            sys.exit(f"Error {e.code} de la API de Gemini: {e.message}")
+            raise RuntimeError(f"Error {e.code} de la API de Gemini: {e.message}") from e
+
+
+def costo_usd(modelo, uso_por_vuelta):
+    """Costo en USD según la tabla de precios, o None si el modelo no está cargado."""
+    if modelo not in PRECIOS_USD_POR_MILLON:
+        return None
+    precio_e, precio_s = PRECIOS_USD_POR_MILLON[modelo]
+    return sum(e / 1e6 * precio_e + s / 1e6 * precio_s for e, s in uso_por_vuelta)
 
 
 def resumen_costo(modelo, uso_por_vuelta):
@@ -322,9 +375,8 @@ def resumen_costo(modelo, uso_por_vuelta):
     # Separador de miles uruguayo (punto).
     texto = (f"[{len(uso_por_vuelta)} vueltas · tokens: {entrada:,} entrada / {salida:,} salida"
              .replace(",", "."))
-    if modelo in PRECIOS_USD_POR_MILLON:
-        precio_e, precio_s = PRECIOS_USD_POR_MILLON[modelo]
-        costo = entrada / 1e6 * precio_e + salida / 1e6 * precio_s
+    costo = costo_usd(modelo, uso_por_vuelta)
+    if costo is not None:
         texto += f" · costo estimado: US$ {costo:.4f}]".replace(".", ",")
     else:
         texto += f" · costo: sin precio cargado para {modelo}]"
@@ -354,13 +406,18 @@ def main():
     parser = argparse.ArgumentParser(description="Agente de análisis de medios de pago")
     parser.add_argument("pregunta")
     parser.add_argument("--traza", action="store_true", help="muestra cada paso del bucle")
+    parser.add_argument("--capa-en-prompt", action="store_true",
+                        help="pone un resumen de la capa en el system prompt")
     a = parser.parse_args()
 
-    modelo, respuesta, uso = preguntar(a.pregunta, traza=a.traza)
+    try:
+        r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=a.capa_en_prompt)
+    except RuntimeError as e:
+        sys.exit(str(e))
     if a.traza:
         print("\n=== Respuesta ===")
-    print(respuesta)
-    print("\n" + resumen_costo(modelo, uso))
+    print(r["respuesta"])
+    print("\n" + resumen_costo(r["modelo"], r["uso"]))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,136 @@
+"""Corre un set de preguntas con el agente y guarda la corrida en docs/corridas/.
+
+Cada corrida queda en un archivo AAAA-MM-DD_HHMM.md con la versión del código,
+cada pregunta con su comportamiento esperado, las herramientas que pidió el
+modelo, la respuesta, los tokens y el costo. Así se comparan versiones del
+prompt leyendo archivos, sin repetir llamadas (que cuestan).
+
+Uso:
+    python src/correr_preguntas.py                       # las preguntas trampa
+    python src/correr_preguntas.py --solo T4,T6          # solo algunas
+    python src/correr_preguntas.py --set regresion       # las 3 de la etapa 3a
+    python src/correr_preguntas.py --capa-en-prompt --nota "experimento"
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime
+
+from agente import costo_usd, preguntar
+from generar_datos import RAIZ
+
+RUTA_TRAMPA = RAIZ / "docs" / "preguntas_trampa.md"
+CARPETA_CORRIDAS = RAIZ / "docs" / "corridas"
+
+# Las 3 preguntas de la etapa 3a (fácil, media y difícil con 2 consultas). El
+# esperado apunta a la hoja de respuestas: la lee una persona, nunca el agente.
+REGRESION = [
+    ("P02", "Fácil", "¿Cuántas transacciones aprobadas hubo ayer?",
+     "Coincide con la pregunta 2 de docs/respuestas_esperadas/respuestas.md."),
+    ("P11", "Media", "¿Qué 10 comercios tuvieron la mayor tasa de rechazo el mes pasado, "
+                     "considerando solo los que tuvieron al menos 100 intentos?",
+     "Coincide con la pregunta 11 de docs/respuestas_esperadas/respuestas.md."),
+    ("P19", "Difícil", "¿En qué franjas de una hora de la semana pasada la tasa de rechazo fue "
+                       "más del doble de la tasa de rechazo de toda esa semana (solo franjas con "
+                       "al menos 50 intentos)? Para cada franja, ¿cuál fue el código de rechazo "
+                       "más frecuente?",
+     "Coincide con la pregunta 19 de docs/respuestas_esperadas/respuestas.md."),
+]
+
+
+def leer_trampa():
+    """(id, caso, pregunta, esperado) de cada fila de la tabla de preguntas_trampa.md."""
+    preguntas = []
+    for linea in RUTA_TRAMPA.read_text(encoding="utf-8").splitlines():
+        if re.match(r"^\|\s*T\d+\s*\|", linea):
+            id_, caso, pregunta, esperado = [c.strip() for c in linea.strip("|").split("|")]
+            preguntas.append((id_, caso, pregunta, esperado))
+    return preguntas
+
+
+def version_codigo():
+    # El commit identifica qué prompt y qué descripciones se usaron. Si hay
+    # cambios sin commitear se aclara, porque entonces el commit no alcanza.
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=RAIZ,
+                            capture_output=True, text=True).stdout.strip()
+    sucio = subprocess.run(["git", "status", "--porcelain", "src", "semantica"], cwd=RAIZ,
+                           capture_output=True, text=True).stdout.strip()
+    return commit + (" + cambios sin commitear en src/ o semantica/" if sucio else "")
+
+
+def recortar(texto, maximo=300):
+    return texto if len(texto) <= maximo else texto[:maximo] + " …"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Corre preguntas con el agente y guarda la corrida")
+    parser.add_argument("--set", choices=["trampa", "regresion"], default="trampa")
+    parser.add_argument("--solo", help="ids separados por coma, ej. T4,T6")
+    parser.add_argument("--capa-en-prompt", action="store_true")
+    parser.add_argument("--nota", default="", help="qué se está probando en esta corrida")
+    a = parser.parse_args()
+
+    preguntas = leer_trampa() if a.set == "trampa" else REGRESION
+    if a.solo:
+        ids = set(a.solo.split(","))
+        preguntas = [p for p in preguntas if p[0] in ids]
+
+    inicio = datetime.now()
+    variante = "resumen de la capa en el system prompt" if a.capa_en_prompt else "listar_capa primero"
+    secciones, filas_resumen, total, modelo = [], [], 0.0, "?"
+
+    for id_, caso, pregunta, esperado in preguntas:
+        print(f"{id_}: {pregunta}", flush=True)
+        try:
+            r = preguntar(pregunta, capa_en_prompt=a.capa_en_prompt)
+        except RuntimeError as e:
+            # Se registra y se sigue: una falla de la API no invalida el resto.
+            secciones.append(f"### {id_} — {caso}\n\n**Pregunta:** {pregunta}\n\n**Error:** {e}\n")
+            filas_resumen.append(f"| {id_} | error | — | — | — |")
+            print(f"   ERROR: {e}")
+            # Un 429 es cuota agotada: las preguntas que siguen van a fallar igual.
+            if "Error 429" in str(e):
+                print("   Cuota agotada: se cortan las preguntas restantes.")
+                break
+            continue
+        modelo = r["modelo"]
+        entrada = sum(e for e, _ in r["uso"])
+        salida = sum(s for _, s in r["uso"])
+        costo = costo_usd(modelo, r["uso"]) or 0.0
+        total += costo
+
+        pasos = "\n".join(
+            f"{i}. Vuelta {p['vuelta']}: `{p['herramienta']}({json.dumps(p['args'], ensure_ascii=False)})`"
+            f"  \n   → {recortar(json.dumps(p['resultado'], ensure_ascii=False))}"
+            for i, p in enumerate(r["pasos"], 1)) or "_Ninguna herramienta._"
+        respuesta = "\n".join("> " + l for l in (r["respuesta"] or "").splitlines())
+        secciones.append(
+            f"### {id_} — {caso}\n\n**Pregunta:** {pregunta}\n\n**Esperado:** {esperado}\n\n"
+            f"**Herramientas:**\n\n{pasos}\n\n**Respuesta:**\n\n{respuesta}\n\n"
+            f"Tokens: {entrada} entrada / {salida} salida · {len(r['uso'])} vueltas · "
+            f"US$ {costo:.4f}\n")
+        filas_resumen.append(f"| {id_} | {len(r['uso'])} | {entrada} | {salida} | {costo:.4f} |")
+        print(f"   {len(r['uso'])} vueltas, US$ {costo:.4f}", flush=True)
+
+    CARPETA_CORRIDAS.mkdir(parents=True, exist_ok=True)
+    ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}.md"
+    n = 2
+    while ruta.exists():  # dos corridas en el mismo minuto no se pisan
+        ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}_{n}.md"
+        n += 1
+    encabezado = (
+        f"# Corrida {inicio:%Y-%m-%d %H:%M}\n\n"
+        f"- Set: {a.set}\n- Modelo: {modelo}\n- Variante: {variante}\n"
+        f"- Código: {version_codigo()}\n" + (f"- Nota: {a.nota}\n" if a.nota else "") +
+        "\n| Id | Vueltas | Tokens entrada | Tokens salida | US$ |\n|---|---|---|---|---|\n"
+        + "\n".join(filas_resumen) + f"\n| **Total** | | | | **{total:.4f}** |\n\n"
+    )
+    ruta.write_text(encabezado + "\n".join(secciones), encoding="utf-8")
+    print(f"\nGuardado en {ruta.relative_to(RAIZ)} · costo total US$ {total:.4f}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
