@@ -1,0 +1,73 @@
+"""Registro local de las llamadas diarias a la API de Gemini.
+
+En el plan gratuito hay un límite de llamadas por día y por modelo. La API no
+dice cuántas quedan hasta que se agotan (error 429), así que las contamos acá
+para poder planificar una corrida antes de arrancarla.
+
+Es una estimación: si se usa la misma clave desde otro lado (otro script, otra
+máquina), este registro no se entera. Cuando la API responde 429, el registro
+se corrige solo y marca el día como agotado.
+"""
+
+import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from generar_datos import RAIZ
+
+RUTA_REGISTRO = RAIZ / "data" / "cuota_gemini.json"  # ignorado por git
+LIMITE_DIARIO = 20
+
+# Google renueva la cuota diaria a la medianoche hora del Pacífico, no a la
+# medianoche local: el "día" del registro tiene que ser el de allá.
+ZONA_CUOTA = ZoneInfo("America/Los_Angeles")
+
+
+def _dia_cuota():
+    return datetime.now(ZONA_CUOTA).date().isoformat()
+
+
+def _leer():
+    if RUTA_REGISTRO.exists():
+        registro = json.loads(RUTA_REGISTRO.read_text(encoding="utf-8"))
+        if registro.get("dia") == _dia_cuota():
+            return registro
+    # No hay registro o es de un día anterior: la cuota ya se renovó.
+    return {"dia": _dia_cuota(), "llamadas": {}}
+
+
+def _guardar(registro):
+    RUTA_REGISTRO.parent.mkdir(exist_ok=True)
+    RUTA_REGISTRO.write_text(json.dumps(registro, indent=1), encoding="utf-8")
+
+
+def registrar_llamada(modelo):
+    registro = _leer()
+    registro["llamadas"][modelo] = registro["llamadas"].get(modelo, 0) + 1
+    _guardar(registro)
+
+
+def marcar_agotada(modelo):
+    """La API dijo 429: manda la API, aunque el conteo local diga otra cosa."""
+    registro = _leer()
+    registro["llamadas"][modelo] = max(registro["llamadas"].get(modelo, 0), LIMITE_DIARIO)
+    _guardar(registro)
+
+
+def restantes(modelo):
+    return max(LIMITE_DIARIO - _leer()["llamadas"].get(modelo, 0), 0)
+
+
+def proxima_renovacion():
+    """Hora local de la próxima medianoche del Pacífico."""
+    ahora = datetime.now(ZONA_CUOTA)
+    manana = (ahora + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return manana.astimezone()  # a la zona horaria de esta máquina
+
+
+def aviso(modelo):
+    quedan = restantes(modelo)
+    texto = f"Cuota de {modelo}: quedan {quedan} de {LIMITE_DIARIO} llamadas hoy"
+    if quedan < LIMITE_DIARIO:
+        texto += f" (se renueva el {proxima_renovacion():%d/%m a las %H:%M}, hora local)"
+    return quedan, texto

@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 
+import cuota
 from generar_datos import FECHA_REFERENCIA, RUTA_DB
 from semantica import OPERADORES, armar_consulta, cargar_capa, columnas_de_salida
 
@@ -348,7 +349,12 @@ def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
     # se arreglan reintentando, así que cortan enseguida.
     for intento in range(reintentos + 1):
         try:
-            return cliente.models.generate_content(model=modelo, contents=historial, config=config)
+            respuesta = cliente.models.generate_content(model=modelo, contents=historial,
+                                                        config=config)
+            # Solo se cuentan las llamadas que respondieron: no se sabe si los
+            # 5xx consumen cuota, y contarlos haría que el registro sobreestime.
+            cuota.registrar_llamada(modelo)
+            return respuesta
         except errors.ServerError as e:
             if intento == reintentos:
                 raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos} "
@@ -358,6 +364,8 @@ def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
                 print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
             time.sleep(espera)
         except errors.APIError as e:
+            if e.code == 429:
+                cuota.marcar_agotada(modelo)
             raise RuntimeError(f"Error {e.code} de la API de Gemini: {e.message}") from e
 
 
@@ -410,6 +418,10 @@ def main():
                         help="pone un resumen de la capa en el system prompt")
     a = parser.parse_args()
 
+    # Solo avisa, no corta: el registro local puede no saber de llamadas
+    # hechas desde otro lado, y la API es la que decide.
+    load_dotenv()
+    print(cuota.aviso(os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO)[1], file=sys.stderr)
     try:
         r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=a.capa_en_prompt)
     except RuntimeError as e:

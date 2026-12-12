@@ -19,8 +19,18 @@ import subprocess
 import sys
 from datetime import datetime
 
-from agente import costo_usd, preguntar
+import os
+
+from dotenv import load_dotenv
+
+import cuota
+from agente import MAX_VUELTAS, MODELO_POR_DEFECTO, costo_usd, preguntar
 from generar_datos import RAIZ
+
+# Llamadas al modelo por pregunta, según las corridas hechas: listar_capa,
+# una o dos consultas y la respuesta. Con la capa en el prompt se ahorra
+# listar_capa. Es una estimación para planificar, no un tope.
+LLAMADAS_POR_PREGUNTA = {False: 3, True: 2}
 
 RUTA_TRAMPA = RAIZ / "docs" / "preguntas_trampa.md"
 CARPETA_CORRIDAS = RAIZ / "docs" / "corridas"
@@ -71,6 +81,8 @@ def main():
     parser.add_argument("--solo", help="ids separados por coma, ej. T4,T6")
     parser.add_argument("--capa-en-prompt", action="store_true")
     parser.add_argument("--nota", default="", help="qué se está probando en esta corrida")
+    parser.add_argument("--forzar", action="store_true",
+                        help="arranca aunque la cuota estimada no alcance")
     a = parser.parse_args()
 
     preguntas = leer_trampa() if a.set == "trampa" else REGRESION
@@ -78,11 +90,24 @@ def main():
         ids = set(a.solo.split(","))
         preguntas = [p for p in preguntas if p[0] in ids]
 
+    # Antes de gastar llamadas: ¿alcanza la cuota para lo que se pide?
+    load_dotenv()
+    modelo_config = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
+    quedan, aviso = cuota.aviso(modelo_config)
+    estimadas = len(preguntas) * LLAMADAS_POR_PREGUNTA[a.capa_en_prompt]
+    print(f"{aviso}.\nEsta corrida: {len(preguntas)} preguntas, ~{estimadas} llamadas "
+          f"estimadas (peor caso {len(preguntas) * MAX_VUELTAS}).")
+    if estimadas > quedan and not a.forzar:
+        sys.exit("No alcanza la cuota: achicá la corrida con --solo, o usá --forzar.")
+
     inicio = datetime.now()
     variante = "resumen de la capa en el system prompt" if a.capa_en_prompt else "listar_capa primero"
     secciones, filas_resumen, total, modelo = [], [], 0.0, "?"
 
     for id_, caso, pregunta, esperado in preguntas:
+        if cuota.restantes(modelo_config) == 0:
+            print("Cuota agotada según el registro: se cortan las preguntas restantes.")
+            break
         print(f"{id_}: {pregunta}", flush=True)
         try:
             r = preguntar(pregunta, capa_en_prompt=a.capa_en_prompt)
