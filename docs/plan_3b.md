@@ -16,10 +16,26 @@ corre, al siguiente se retoma donde quedó.
 
 | Día | Qué se hace | Llamadas estimadas |
 |---|---|---|
-| 1 | **Experimento de costo:** `--set regresion --capa-en-prompt`. Si acierta las 3 preguntas, la variante con el resumen de la capa en el system prompt pasa a ser la versión por defecto del agente y del script de corridas (la otra queda disponible con un flag). Después, **T2 a T6** con la versión por defecto. Si el experimento gastó más de lo estimado, la T6 pasa al día 2. | ~16 |
+| 1 | ~~Experimento de costo~~ **(hecho y aprobado el 13/12, ver abajo)**. Falta: **T2 a T6** con la versión por defecto, empezando desde T2. | ~10 |
 | 2 | **T7 a T10**, y **T1** de nuevo si cambió la versión por defecto. **Ronda 1 de correcciones:** ajustar el system prompt o las descripciones por las fallas del día 1 y repetir solo esas preguntas. | ~16 |
 | 3 | **Ronda 2 de correcciones:** las fallas del día 2 y las que no se arreglaron en la ronda 1. **Regresión final** (`--set regresion`). Escribir `docs/decisiones.md`. | ~14 |
 | 4 | Las **10 preguntas trampa** de nuevo con el prompt final, para tener la tabla final con una sola versión del código. Si no alcanza la cuota, se completa al día siguiente. | ~18–20 |
+
+### Estado del día 1 (13/12)
+
+- **Experimento de costo: hecho y aprobado.** Con el resumen de la capa en el
+  system prompt acertó las 3 preguntas de regresión con 7 llamadas en vez de 10
+  (corrida `docs/corridas/2026-12-13_1139.md`, commit `18b31fd`). Ya es la
+  versión por defecto de `agente.py` y de `correr_preguntas.py`; la variante
+  vieja queda con `--listar-capa-primero`. **No se repite.** El flag
+  `--capa-en-prompt` ya no existe.
+- **T2 a T6: pendientes.** La tanda del 13/12 se cortó a mano: T4 quedó colgada
+  esperando a Gemini y el script todavía guardaba todo al final, así que T2 y T3
+  no quedaron registradas. Se retoma desde T2:
+  `.venv/Scripts/python.exe src/correr_preguntas.py --solo T2,T3,T4,T5,T6 --nota "Día 1: T2-T6"`.
+- Desde ese corte, cada llamada a Gemini tiene un timeout de 90 s (con 3
+  reintentos) y `correr_preguntas.py` guarda el archivo después de cada
+  pregunta, con una línea `Estado` (en curso, completa o cortada).
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
@@ -41,6 +57,8 @@ primero; todas acertadas). No se repite:
 3. **Comandos:** las preguntas se corren siempre con
    `.venv/Scripts/python.exe src/correr_preguntas.py ...`, que guarda cada
    corrida en `docs/corridas/`. Las variables de entorno ya vienen configuradas.
+   Los comandos de git, de a uno (`git add ...`, después `git commit ...`):
+   los comandos encadenados con `&&` o `cd` no están permitidos.
 4. **Qué se puede corregir:** el system prompt (en `src/agente.py`) y las
    descripciones de la capa (`semantica/capa_semantica.yaml`) o de las
    herramientas. El código, solo si es imprescindible, y explicando por qué.
@@ -53,7 +71,7 @@ primero; todas acertadas). No se repite:
 6. **Cómo se evalúa:** cada respuesta se compara contra el comportamiento
    esperado de `docs/preguntas_trampa.md`. Las de regresión, contra
    `docs/respuestas_esperadas/respuestas.md` (la lee quien evalúa, nunca el agente).
-7. **Si la tanda se corta** (cuota agotada, errores 5xx repetidos): commitear lo
+7. **Si la tanda se corta** (cuota agotada, errores 5xx o timeouts repetidos): commitear lo
    que se haya hecho y **no** escribir `resumen_dia_N.md`, así la próxima tanda
    retoma ese mismo día con lo que falte (las corridas ya hechas están en
    `docs/corridas/`).

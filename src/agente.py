@@ -23,6 +23,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import duckdb
+import httpx2
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -39,6 +40,11 @@ MODELO_POR_DEFECTO = "gemini-3.8-flash"
 # Tope de llamadas al modelo por pregunta, para que un modelo que se trabe
 # pidiendo herramientas no gaste sin fin.
 MAX_VUELTAS = 8
+
+# Segundos máximos de espera por una respuesta de Gemini. Sin tope, una llamada
+# colgada frena todo sin avisar (pasó en la tanda del 13/12). Una vuelta normal
+# tarda segundos; 90 deja margen para respuestas largas con thinking.
+TIMEOUT_GEMINI_S = 90
 
 # Tope de filas que se le devuelven al modelo: cada fila son tokens que se
 # reenvían en todas las vueltas siguientes.
@@ -277,7 +283,8 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
     sus parámetros y lo que recibió el modelo)."""
     load_dotenv()
     modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
-    cliente = genai.Client()  # toma GEMINI_API_KEY del entorno
+    # Toma GEMINI_API_KEY del entorno. El timeout va en milisegundos.
+    cliente = genai.Client(http_options=types.HttpOptions(timeout=TIMEOUT_GEMINI_S * 1000))
 
     # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
     # escribir. Es la última barrera si algo se escapa.
@@ -366,6 +373,18 @@ def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
             espera = 5 * 2 ** intento
             if traza:
                 print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
+            time.sleep(espera)
+        except httpx2.TimeoutException as e:
+            # Se trata como un 5xx (problema pasajero del lado de Google), pero
+            # sí se cuenta en la cuota: a diferencia de un 503, el pedido llegó
+            # y probablemente se procesó. Mejor sobreestimar que quedarse corto.
+            cuota.registrar_llamada(modelo)
+            if intento == reintentos:
+                raise RuntimeError(f"Gemini no respondió en {TIMEOUT_GEMINI_S} s, ni en "
+                                   f"{reintentos} reintentos: se corta la pregunta.") from e
+            espera = 5 * 2 ** intento
+            if traza:
+                print(f"  (Sin respuesta en {TIMEOUT_GEMINI_S} s; reintento en {espera} s)")
             time.sleep(espera)
         except errors.APIError as e:
             if e.code == 429:

@@ -9,7 +9,7 @@ Uso:
     python src/correr_preguntas.py                       # las preguntas trampa
     python src/correr_preguntas.py --solo T4,T6          # solo algunas
     python src/correr_preguntas.py --set regresion       # las 3 de la etapa 3a
-    python src/correr_preguntas.py --capa-en-prompt --nota "experimento"
+    python src/correr_preguntas.py --listar-capa-primero --nota "variante vieja"
 """
 
 import argparse
@@ -79,7 +79,9 @@ def main():
     parser = argparse.ArgumentParser(description="Corre preguntas con el agente y guarda la corrida")
     parser.add_argument("--set", choices=["trampa", "regresion"], default="trampa")
     parser.add_argument("--solo", help="ids separados por coma, ej. T4,T6")
-    parser.add_argument("--capa-en-prompt", action="store_true")
+    # Mismo default que agente.py: el resumen de la capa va en el prompt
+    # (experimento del día 1 de la etapa 3b). La variante vieja, con este flag.
+    parser.add_argument("--listar-capa-primero", action="store_true")
     parser.add_argument("--nota", default="", help="qué se está probando en esta corrida")
     parser.add_argument("--forzar", action="store_true",
                         help="arranca aunque la cuota estimada no alcance")
@@ -94,15 +96,37 @@ def main():
     load_dotenv()
     modelo_config = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
     quedan, aviso = cuota.aviso(modelo_config)
-    estimadas = len(preguntas) * LLAMADAS_POR_PREGUNTA[a.capa_en_prompt]
+    capa_en_prompt = not a.listar_capa_primero
+    estimadas = len(preguntas) * LLAMADAS_POR_PREGUNTA[capa_en_prompt]
     print(f"{aviso}.\nEsta corrida: {len(preguntas)} preguntas, ~{estimadas} llamadas "
           f"estimadas (peor caso {len(preguntas) * MAX_VUELTAS}).")
     if estimadas > quedan and not a.forzar:
         sys.exit("No alcanza la cuota: achicá la corrida con --solo, o usá --forzar.")
 
     inicio = datetime.now()
-    variante = "resumen de la capa en el system prompt" if a.capa_en_prompt else "listar_capa primero"
+    variante = "resumen de la capa en el system prompt" if capa_en_prompt else "listar_capa primero"
     secciones, filas_resumen, total, modelo = [], [], 0.0, "?"
+
+    CARPETA_CORRIDAS.mkdir(parents=True, exist_ok=True)
+    ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}.md"
+    n = 2
+    while ruta.exists():  # dos corridas en el mismo minuto no se pisan
+        ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}_{n}.md"
+        n += 1
+
+    def guardar(estado):
+        # Se reescribe el archivo entero después de cada pregunta (y no solo al
+        # final): si algo se cuelga, lo ya corrido no se pierde. Entero y no
+        # agregando al final, porque la tabla resumen va arriba.
+        encabezado = (
+            f"# Corrida {inicio:%Y-%m-%d %H:%M}\n\n"
+            f"- Set: {a.set}\n- Modelo: {modelo}\n- Variante: {variante}\n"
+            f"- Código: {version_codigo()}\n" + (f"- Nota: {a.nota}\n" if a.nota else "") +
+            f"- Estado: {estado}\n"
+            "\n| Id | Vueltas | Tokens entrada | Tokens salida | US$ |\n|---|---|---|---|---|\n"
+            + "\n".join(filas_resumen) + f"\n| **Total** | | | | **{total:.4f}** |\n\n"
+        )
+        ruta.write_text(encabezado + "\n".join(secciones), encoding="utf-8")
 
     for id_, caso, pregunta, esperado in preguntas:
         if cuota.restantes(modelo_config) == 0:
@@ -110,12 +134,13 @@ def main():
             break
         print(f"{id_}: {pregunta}", flush=True)
         try:
-            r = preguntar(pregunta, capa_en_prompt=a.capa_en_prompt)
+            r = preguntar(pregunta, capa_en_prompt=capa_en_prompt)
         except RuntimeError as e:
             # Se registra y se sigue: una falla de la API no invalida el resto.
             secciones.append(f"### {id_} — {caso}\n\n**Pregunta:** {pregunta}\n\n**Error:** {e}\n")
             filas_resumen.append(f"| {id_} | error | — | — | — |")
             print(f"   ERROR: {e}")
+            guardar(f"en curso ({len(secciones)} de {len(preguntas)} preguntas)")
             # Un 429 es cuota agotada: las preguntas que siguen van a fallar igual.
             if "Error 429" in str(e):
                 print("   Cuota agotada: se cortan las preguntas restantes.")
@@ -139,21 +164,12 @@ def main():
             f"US$ {costo:.4f}\n")
         filas_resumen.append(f"| {id_} | {len(r['uso'])} | {entrada} | {salida} | {costo:.4f} |")
         print(f"   {len(r['uso'])} vueltas, US$ {costo:.4f}", flush=True)
+        guardar(f"en curso ({len(secciones)} de {len(preguntas)} preguntas)")
 
-    CARPETA_CORRIDAS.mkdir(parents=True, exist_ok=True)
-    ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}.md"
-    n = 2
-    while ruta.exists():  # dos corridas en el mismo minuto no se pisan
-        ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}_{n}.md"
-        n += 1
-    encabezado = (
-        f"# Corrida {inicio:%Y-%m-%d %H:%M}\n\n"
-        f"- Set: {a.set}\n- Modelo: {modelo}\n- Variante: {variante}\n"
-        f"- Código: {version_codigo()}\n" + (f"- Nota: {a.nota}\n" if a.nota else "") +
-        "\n| Id | Vueltas | Tokens entrada | Tokens salida | US$ |\n|---|---|---|---|---|\n"
-        + "\n".join(filas_resumen) + f"\n| **Total** | | | | **{total:.4f}** |\n\n"
-    )
-    ruta.write_text(encabezado + "\n".join(secciones), encoding="utf-8")
+    # Si se cortó por cuota, quedan preguntas sin correr: se aclara.
+    corridas = len(secciones)
+    guardar("completa" if corridas == len(preguntas)
+            else f"cortada ({corridas} de {len(preguntas)} preguntas)")
     print(f"\nGuardado en {ruta.relative_to(RAIZ)} · costo total US$ {total:.4f}")
 
 
