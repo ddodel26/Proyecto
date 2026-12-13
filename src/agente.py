@@ -52,7 +52,11 @@ PRECIOS_USD_POR_MILLON = {
     "gemini-3.6-flash": (0.75, 3.75),
 }
 
-def armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt=False):
+# Por defecto el resumen de la capa va en el system prompt: en el experimento
+# del día 1 de la etapa 3b acertó las 3 preguntas de regresión con 7 llamadas
+# en vez de 10. En el plan gratuito lo que limita son las llamadas por día, no
+# los tokens. La variante vieja (listar_capa primero) queda con un flag.
+def armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt=True):
     """El prompt se arma al arrancar: el rango de datos sale de la base, no de un
     texto fijo, para que siga siendo cierto si se regeneran los datos."""
     if capa_en_prompt:
@@ -267,7 +271,7 @@ def ejecutar_herramienta(con, nombre, args, traza):
         return {"error": str(e)}
 
 
-def preguntar(pregunta, traza=False, capa_en_prompt=False):
+def preguntar(pregunta, traza=False, capa_en_prompt=True):
     """Contesta una pregunta. Devuelve un dict con modelo, respuesta, uso por
     vuelta (tokens de entrada y salida) y pasos (cada herramienta pedida, con
     sus parámetros y lo que recibió el modelo)."""
@@ -414,8 +418,8 @@ def main():
     parser = argparse.ArgumentParser(description="Agente de análisis de medios de pago")
     parser.add_argument("pregunta")
     parser.add_argument("--traza", action="store_true", help="muestra cada paso del bucle")
-    parser.add_argument("--capa-en-prompt", action="store_true",
-                        help="pone un resumen de la capa en el system prompt")
+    parser.add_argument("--listar-capa-primero", action="store_true",
+                        help="sin el resumen de la capa en el prompt: el modelo empieza con listar_capa")
     a = parser.parse_args()
 
     # Solo avisa, no corta: el registro local puede no saber de llamadas
@@ -423,7 +427,7 @@ def main():
     load_dotenv()
     print(cuota.aviso(os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO)[1], file=sys.stderr)
     try:
-        r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=a.capa_en_prompt)
+        r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=not a.listar_capa_primero)
     except RuntimeError as e:
         sys.exit(str(e))
     if a.traza:
