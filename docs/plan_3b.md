@@ -33,6 +33,17 @@ corre, al siguiente se retoma donde quedó.
   esperando a Gemini y el script todavía guardaba todo al final, así que T2 y T3
   no quedaron registradas. Se retoma desde T2:
   `.venv/Scripts/python.exe src/correr_preguntas.py --solo T2,T3,T4,T5,T6 --nota "Día 1: T2-T6"`.
+- **Tanda del 14/12: cortada por cuota.** T2–T5 quedaron en
+  `docs/corridas/2026-12-14_0737.md`. T6 dio 429 (cuota diaria agotada) aunque
+  el agente solo registró 8 llamadas (T2 2, T3 1, T4 3, T5 2): Google contó 20.
+  La sospecha es que las esperas largas de T4 (la corrida tardó más de 10 min)
+  fueron reintentos por timeout que Google igual cobró como pedidos; no se pudo
+  confirmar. Además, la corrida quedó con `Estado: completa` aunque T6 se
+  cortó por cuota (debería decir "cortada"). Falta solo **T6**:
+  `.venv/Scripts/python.exe src/correr_preguntas.py --solo T6 --nota "Día 1: T6"`.
+  Después se escribe `resumen_dia_1.md` con T2–T6 (ambas corridas).
+  Evaluación preliminar: T2, T3 y T4 bien; T5 a medias (da UYU y USD por
+  separado, pero no aclara que no se suman).
 - Desde ese corte, cada llamada a Gemini tiene un timeout de 90 s (con 3
   reintentos) y `correr_preguntas.py` guarda el archivo después de cada
   pregunta, con una línea `Estado` (en curso, completa o cortada).
