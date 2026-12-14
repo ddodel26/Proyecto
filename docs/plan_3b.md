@@ -12,6 +12,9 @@ El día pendiente es el **N más chico** que todavía no tiene
 `docs/corridas/resumen_dia_N.md`. No depende del calendario: si un día no se
 corre, al siguiente se retoma donde quedó.
 
+Una tanda puede hacer **más de un día**: si termina el día pendiente y todavía
+quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
+
 ## Los 4 días
 
 | Día | Qué se hace | Llamadas estimadas |
@@ -97,6 +100,14 @@ primero; todas acertadas). No se repite:
    que se haya hecho y **no** escribir `resumen_dia_N.md`, así la próxima tanda
    retoma ese mismo día con lo que falte (las corridas ya hechas están en
    `docs/corridas/`).
+8. **Si sobra cuota, se sigue con el día siguiente.** Al terminar un día:
+   escribir su `resumen_dia_N.md` y hacer commit y push de ese día **antes** de
+   empezar el otro, así cada día queda cerrado aunque el siguiente se corte.
+   Después mirar el aviso de cuota de `correr_preguntas.py`: si quedan intentos
+   dentro del tope de 15, seguir con el día N+1, con las mismas reglas (sobre
+   todo la 2: achicar con `--solo` para no pasar de 15, y la 7: si se corta, no
+   escribir su resumen). Si no queda ninguno, la tanda termina ahí. Cada día
+   terminado tiene su propio resumen; nunca se juntan dos días en uno.
 
 ## Resumen del día (`docs/corridas/resumen_dia_N.md`)
 
@@ -106,7 +117,8 @@ primero; todas acertadas). No se repite:
 - Intentos HTTP a Gemini usados (la línea de cada corrida) y costo estimado (en el plan gratuito, el gasto real es 0).
 - Qué queda para el día siguiente.
 
-Al terminar el día: commit y push del resumen, las corridas y los cambios.
+Al terminar cada día: commit y push del resumen, las corridas y los cambios
+de ese día (si la tanda sigue con otro día, eso va en un commit aparte).
 
 ## `docs/decisiones.md` (día 3)
 
