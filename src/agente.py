@@ -284,7 +284,13 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
     load_dotenv()
     modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
     # Toma GEMINI_API_KEY del entorno. El timeout va en milisegundos.
-    cliente = genai.Client(http_options=types.HttpOptions(timeout=TIMEOUT_GEMINI_S * 1000))
+    # attempts=1: el SDK no reintenta por su cuenta. En la versión actual ya es
+    # así por defecto, pero se deja explícito para que una actualización no
+    # agregue reintentos invisibles: cada intento gasta cuota y lo tenemos que
+    # contar nosotros (ver _llamar_modelo).
+    cliente = genai.Client(http_options=types.HttpOptions(
+        timeout=TIMEOUT_GEMINI_S * 1000,
+        retry_options=types.HttpRetryOptions(attempts=1)))
 
     # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
     # escribir. Es la última barrera si algo se escapa.
@@ -354,35 +360,38 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
             "pasos": pasos}
 
 
-def _llamar_modelo(cliente, modelo, historial, config, traza, reintentos=3):
+def _llamar_modelo(cliente, modelo, historial, config, traza,
+                   reintentos_5xx=3, reintentos_timeout=1):
     # Los 5xx (ej. 503 "modelo saturado") son de Google y suelen ser pasajeros:
     # se reintenta con espera creciente. Los 4xx (clave, cuota, parámetros) no
     # se arreglan reintentando, así que cortan enseguida.
-    for intento in range(reintentos + 1):
+    # Un timeout se reintenta una sola vez: con 20 pedidos por día, una vuelta
+    # trabada no puede llevarse 4.
+    fallas_5xx = fallas_timeout = 0
+    while True:
+        # Se cuenta ANTES de mandar, cada intento: respondido, 5xx, 429 o
+        # timeout. No sabemos qué intentos fallidos cobra Google (el 14/12
+        # contó 20 pedidos para 8 vueltas del agente), así que se cuentan
+        # todos: mejor sobreestimar que quedarse corto.
+        cuota.registrar_llamada(modelo)
         try:
-            respuesta = cliente.models.generate_content(model=modelo, contents=historial,
-                                                        config=config)
-            # Solo se cuentan las llamadas que respondieron: no se sabe si los
-            # 5xx consumen cuota, y contarlos haría que el registro sobreestime.
-            cuota.registrar_llamada(modelo)
-            return respuesta
+            return cliente.models.generate_content(model=modelo, contents=historial,
+                                                   config=config)
         except errors.ServerError as e:
-            if intento == reintentos:
-                raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos} "
+            fallas_5xx += 1
+            if fallas_5xx > reintentos_5xx:
+                raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos_5xx} "
                                    f"reintentos: {e.message}") from e
-            espera = 5 * 2 ** intento
+            espera = 5 * 2 ** (fallas_5xx - 1)
             if traza:
                 print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
             time.sleep(espera)
         except httpx2.TimeoutException as e:
-            # Se trata como un 5xx (problema pasajero del lado de Google), pero
-            # sí se cuenta en la cuota: a diferencia de un 503, el pedido llegó
-            # y probablemente se procesó. Mejor sobreestimar que quedarse corto.
-            cuota.registrar_llamada(modelo)
-            if intento == reintentos:
+            fallas_timeout += 1
+            if fallas_timeout > reintentos_timeout:
                 raise RuntimeError(f"Gemini no respondió en {TIMEOUT_GEMINI_S} s, ni en "
-                                   f"{reintentos} reintentos: se corta la pregunta.") from e
-            espera = 5 * 2 ** intento
+                                   f"{reintentos_timeout} reintento: se corta la pregunta.") from e
+            espera = 5 * 2 ** (fallas_timeout - 1)
             if traza:
                 print(f"  (Sin respuesta en {TIMEOUT_GEMINI_S} s; reintento en {espera} s)")
             time.sleep(espera)

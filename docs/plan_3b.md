@@ -39,14 +39,21 @@ corre, al siguiente se retoma donde quedó.
   La sospecha es que las esperas largas de T4 (la corrida tardó más de 10 min)
   fueron reintentos por timeout que Google igual cobró como pedidos; no se pudo
   confirmar. Además, la corrida quedó con `Estado: completa` aunque T6 se
-  cortó por cuota (debería decir "cortada"). Falta solo **T6**:
+  cortó por cuota (debería decir "cortada"; arreglado el 14/12, ver abajo).
+  Falta solo **T6**:
   `.venv/Scripts/python.exe src/correr_preguntas.py --solo T6 --nota "Día 1: T6"`.
   Después se escribe `resumen_dia_1.md` con T2–T6 (ambas corridas).
   Evaluación preliminar: T2, T3 y T4 bien; T5 a medias (da UYU y USD por
   separado, pero no aclara que no se suman).
-- Desde ese corte, cada llamada a Gemini tiene un timeout de 90 s (con 3
-  reintentos) y `correr_preguntas.py` guarda el archivo después de cada
-  pregunta, con una línea `Estado` (en curso, completa o cortada).
+- Desde ese corte, cada llamada a Gemini tiene un timeout de 90 s y
+  `correr_preguntas.py` guarda el archivo después de cada pregunta, con una
+  línea `Estado` (en curso, completa o cortada).
+- **Cambios del 14/12, después de la tanda.** El registro de cuota ahora cuenta
+  cada **intento HTTP** (incluidos 5xx, 429 y timeouts), no solo las respuestas.
+  Un timeout se reintenta **una sola vez** (antes eran 3). Los 5xx siguen con 3
+  reintentos, pero ahora cuentan. Cada corrida anota `Intentos HTTP a Gemini: N`.
+  El `Estado` dice "completa" solo si ninguna pregunta falló; si no, dice
+  "cortada" con cuál falló y por qué.
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
@@ -62,9 +69,12 @@ primero; todas acertadas). No se repite:
 1. **Se avanza sin esperar OK.** Las reglas de `CLAUDE.md` de explicar antes y
    esperar la prueba se cumplen después: el usuario revisa el resumen del día y
    los commits.
-2. **Máximo 18 llamadas a Gemini por día.** Antes de cada corrida, mirar el aviso
-   de cuota de `correr_preguntas.py` y achicarla con `--solo` si hace falta.
-   Nunca usar `--forzar`.
+2. **Máximo 15 intentos HTTP a Gemini por día** (no 20: el 14/12 Google contó
+   más pedidos de los que vimos, así que se deja margen). Cuentan todos los
+   intentos, incluidos reintentos, timeouts y errores. Antes de cada corrida,
+   mirar el aviso de cuota de `correr_preguntas.py` y achicarla con `--solo`
+   para que lo usado en el día más lo estimado no pase de 15. Nunca usar
+   `--forzar`. Si un día estima más de 15 (como el día 4), se parte en dos.
 3. **Comandos:** las preguntas se corren siempre con
    `.venv/Scripts/python.exe src/correr_preguntas.py ...`, que guarda cada
    corrida en `docs/corridas/`. Las variables de entorno ya vienen configuradas.
@@ -92,7 +102,7 @@ primero; todas acertadas). No se repite:
 - Qué se corrió, con links a los archivos de corrida.
 - Tabla: pregunta, comportamiento esperado, qué hizo, bien o mal.
 - Correcciones hechas (qué se cambió y por qué) y las que no se pudieron hacer.
-- Llamadas a Gemini usadas y costo estimado (en el plan gratuito, el gasto real es 0).
+- Intentos HTTP a Gemini usados (la línea de cada corrida) y costo estimado (en el plan gratuito, el gasto real es 0).
 - Qué queda para el día siguiente.
 
 Al terminar el día: commit y push del resumen, las corridas y los cambios.

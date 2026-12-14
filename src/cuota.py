@@ -41,7 +41,15 @@ def _guardar(registro):
     RUTA_REGISTRO.write_text(json.dumps(registro, indent=1), encoding="utf-8")
 
 
+# Intentos HTTP hechos por este proceso (no por el día): sirve para anotar en
+# cada corrida cuánto gastó ella sola, aunque el registro del día lo comparta.
+_intentos_esta_ejecucion = 0
+
+
 def registrar_llamada(modelo):
+    """Se llama una vez por cada intento HTTP a Gemini, antes de mandarlo."""
+    global _intentos_esta_ejecucion
+    _intentos_esta_ejecucion += 1
     registro = _leer()
     registro["llamadas"][modelo] = registro["llamadas"].get(modelo, 0) + 1
     _guardar(registro)
@@ -52,6 +60,10 @@ def marcar_agotada(modelo):
     registro = _leer()
     registro["llamadas"][modelo] = max(registro["llamadas"].get(modelo, 0), LIMITE_DIARIO)
     _guardar(registro)
+
+
+def intentos_esta_ejecucion():
+    return _intentos_esta_ejecucion
 
 
 def restantes(modelo):

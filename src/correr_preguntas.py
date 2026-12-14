@@ -106,6 +106,8 @@ def main():
     inicio = datetime.now()
     variante = "resumen de la capa en el system prompt" if capa_en_prompt else "listar_capa primero"
     secciones, filas_resumen, total, modelo = [], [], 0.0, "?"
+    # Las que fallaron, con el motivo: el Estado tiene que decir cuál y por qué.
+    fallidas = []
 
     CARPETA_CORRIDAS.mkdir(parents=True, exist_ok=True)
     ruta = CARPETA_CORRIDAS / f"{inicio:%Y-%m-%d_%H%M}.md"
@@ -123,6 +125,9 @@ def main():
             f"- Set: {a.set}\n- Modelo: {modelo}\n- Variante: {variante}\n"
             f"- Código: {version_codigo()}\n" + (f"- Nota: {a.nota}\n" if a.nota else "") +
             f"- Estado: {estado}\n"
+            # Lo que gastó esta corrida contra la cuota diaria, contando
+            # reintentos, timeouts y errores (no solo las vueltas que salieron bien).
+            f"- Intentos HTTP a Gemini: {cuota.intentos_esta_ejecucion()}\n"
             "\n| Id | Vueltas | Tokens entrada | Tokens salida | US$ |\n|---|---|---|---|---|\n"
             + "\n".join(filas_resumen) + f"\n| **Total** | | | | **{total:.4f}** |\n\n"
         )
@@ -139,6 +144,7 @@ def main():
             # Se registra y se sigue: una falla de la API no invalida el resto.
             secciones.append(f"### {id_} — {caso}\n\n**Pregunta:** {pregunta}\n\n**Error:** {e}\n")
             filas_resumen.append(f"| {id_} | error | — | — | — |")
+            fallidas.append((id_, str(e)))
             print(f"   ERROR: {e}")
             guardar(f"en curso ({len(secciones)} de {len(preguntas)} preguntas)")
             # Un 429 es cuota agotada: las preguntas que siguen van a fallar igual.
@@ -166,11 +172,24 @@ def main():
         print(f"   {len(r['uso'])} vueltas, US$ {costo:.4f}", flush=True)
         guardar(f"en curso ({len(secciones)} de {len(preguntas)} preguntas)")
 
-    # Si se cortó por cuota, quedan preguntas sin correr: se aclara.
-    corridas = len(secciones)
-    guardar("completa" if corridas == len(preguntas)
-            else f"cortada ({corridas} de {len(preguntas)} preguntas)")
-    print(f"\nGuardado en {ruta.relative_to(RAIZ)} · costo total US$ {total:.4f}")
+    # "completa" solo si todas corrieron Y ninguna falló: una pregunta con
+    # error tiene sección en el archivo, pero no tiene respuesta que evaluar.
+    guardar(estado_final(preguntas, secciones, fallidas))
+    print(f"\nGuardado en {ruta.relative_to(RAIZ)} · costo total US$ {total:.4f} · "
+          f"{cuota.intentos_esta_ejecucion()} intentos HTTP a Gemini")
+
+
+def estado_final(preguntas, secciones, fallidas):
+    sin_error = len(secciones) - len(fallidas)
+    sin_correr = [p[0] for p in preguntas[len(secciones):]]
+    if not fallidas and not sin_correr:
+        return "completa"
+    detalle = [f"{sin_error} de {len(preguntas)} preguntas sin error"]
+    # Solo la primera línea del error: el mensaje completo ya está en la sección.
+    detalle += [f"falló {id_}: {recortar(msg.splitlines()[0], 100)}" for id_, msg in fallidas]
+    if sin_correr:
+        detalle.append("sin correr: " + ", ".join(sin_correr))
+    return "cortada (" + "; ".join(detalle) + ")"
 
 
 if __name__ == "__main__":
