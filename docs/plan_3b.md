@@ -50,8 +50,9 @@ corre, al siguiente se retoma donde quedó.
   línea `Estado` (en curso, completa o cortada).
 - **Cambios del 14/12, después de la tanda.** El registro de cuota ahora cuenta
   cada **intento HTTP** (incluidos 5xx, 429 y timeouts), no solo las respuestas.
-  Un timeout se reintenta **una sola vez** (antes eran 3). Los 5xx siguen con 3
-  reintentos, pero ahora cuentan. Cada corrida anota `Intentos HTTP a Gemini: N`.
+  Un timeout o un 5xx se reintenta **una sola vez** (antes eran 3). El tope de
+  15 está en `src/cuota.py` (`TOPE_DIARIO`) y lo aplican solos el control previo
+  y el corte de `correr_preguntas.py`, y la tanda diaria. Cada corrida anota `Intentos HTTP a Gemini: N`.
   El `Estado` dice "completa" solo si ninguna pregunta falló; si no, dice
   "cortada" con cuál falló y por qué.
 

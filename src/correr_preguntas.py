@@ -135,7 +135,8 @@ def main():
 
     for id_, caso, pregunta, esperado in preguntas:
         if cuota.restantes(modelo_config) == 0:
-            print("Cuota agotada según el registro: se cortan las preguntas restantes.")
+            print(f"Se llegó al tope de {cuota.TOPE_DIARIO} intentos del día: "
+                  "se cortan las preguntas restantes.")
             break
         print(f"{id_}: {pregunta}", flush=True)
         try:

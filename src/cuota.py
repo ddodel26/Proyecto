@@ -16,7 +16,12 @@ from zoneinfo import ZoneInfo
 from generar_datos import RAIZ
 
 RUTA_REGISTRO = RAIZ / "data" / "cuota_gemini.json"  # ignorado por git
-LIMITE_DIARIO = 20
+LIMITE_DIARIO = 20  # el de Google, para el plan gratuito
+
+# Tope propio, por debajo del de Google: el 14/12 Google contó más pedidos de
+# los que registramos, así que se deja margen. Es el único lugar donde se fija:
+# lo usan el control previo y el corte de correr_preguntas.py, y la tanda diaria.
+TOPE_DIARIO = 15
 
 # Google renueva la cuota diaria a la medianoche hora del Pacífico, no a la
 # medianoche local: el "día" del registro tiene que ser el de allá.
@@ -67,7 +72,8 @@ def intentos_esta_ejecucion():
 
 
 def restantes(modelo):
-    return max(LIMITE_DIARIO - _leer()["llamadas"].get(modelo, 0), 0)
+    """Intentos que quedan hoy hasta el tope propio (no hasta el de Google)."""
+    return max(TOPE_DIARIO - _leer()["llamadas"].get(modelo, 0), 0)
 
 
 def proxima_renovacion():
@@ -79,7 +85,8 @@ def proxima_renovacion():
 
 def aviso(modelo):
     quedan = restantes(modelo)
-    texto = f"Cuota de {modelo}: quedan {quedan} de {LIMITE_DIARIO} llamadas hoy"
-    if quedan < LIMITE_DIARIO:
+    texto = (f"Cuota de {modelo}: quedan {quedan} de {TOPE_DIARIO} intentos HTTP hoy "
+             f"(tope propio; Google permite {LIMITE_DIARIO})")
+    if quedan < TOPE_DIARIO:
         texto += f" (se renueva el {proxima_renovacion():%d/%m a las %H:%M}, hora local)"
     return quedan, texto

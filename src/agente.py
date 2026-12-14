@@ -361,12 +361,12 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
 
 
 def _llamar_modelo(cliente, modelo, historial, config, traza,
-                   reintentos_5xx=3, reintentos_timeout=1):
+                   reintentos_5xx=1, reintentos_timeout=1):
     # Los 5xx (ej. 503 "modelo saturado") son de Google y suelen ser pasajeros:
-    # se reintenta con espera creciente. Los 4xx (clave, cuota, parámetros) no
-    # se arreglan reintentando, así que cortan enseguida.
-    # Un timeout se reintenta una sola vez: con 20 pedidos por día, una vuelta
-    # trabada no puede llevarse 4.
+    # se reintenta. Los 4xx (clave, cuota, parámetros) no se arreglan
+    # reintentando, así que cortan enseguida.
+    # Tanto un 5xx como un timeout se reintentan una sola vez: con un tope de
+    # 15 intentos por día, una vuelta trabada no puede llevarse 4.
     fallas_5xx = fallas_timeout = 0
     while True:
         # Se cuenta ANTES de mandar, cada intento: respondido, 5xx, 429 o
@@ -381,7 +381,7 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
             fallas_5xx += 1
             if fallas_5xx > reintentos_5xx:
                 raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos_5xx} "
-                                   f"reintentos: {e.message}") from e
+                                   f"reintento: {e.message}") from e
             espera = 5 * 2 ** (fallas_5xx - 1)
             if traza:
                 print(f"  (Error {e.code} del servidor; reintento en {espera} s)")
