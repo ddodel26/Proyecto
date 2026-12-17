@@ -395,6 +395,22 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
             if traza:
                 print(f"  (Sin respuesta en {TIMEOUT_GEMINI_S} s; reintento en {espera} s)")
             time.sleep(espera)
+        except httpx2.TransportError as e:
+            # Google cortó la conexión sin responder (ej. RemoteProtocolError,
+            # visto el 17/12). Es una falla del servidor como un 5xx, así que
+            # comparte su contador: un reintento y después se corta la pregunta.
+            # Sin este except, la excepción tiraba abajo toda la corrida y el
+            # archivo quedaba "en curso" y sin los intentos de esa pregunta.
+            # Va después del de timeout porque TimeoutException también es
+            # TransportError y esos tienen su propio mensaje.
+            fallas_5xx += 1
+            if fallas_5xx > reintentos_5xx:
+                raise RuntimeError(f"Gemini cortó la conexión sin responder, también en "
+                                   f"{reintentos_5xx} reintento: {e}") from e
+            espera = 5 * 2 ** (fallas_5xx - 1)
+            if traza:
+                print(f"  (Gemini cortó la conexión; reintento en {espera} s)")
+            time.sleep(espera)
         except errors.APIError as e:
             if e.code == 429:
                 cuota.marcar_agotada(modelo)

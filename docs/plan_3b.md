@@ -62,6 +62,21 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   (`docs/corridas/2026-12-17_0743.md`, 3 intentos HTTP). Resumen en
   `docs/corridas/resumen_dia_1.md`.
 
+### Estado del día 2
+
+- **Tanda del 17/12 (después del día 1): cortada.** En
+  `docs/corridas/2026-12-17_0747.md`, T1 dio 503, y T7 y T8 dieron 504, cada
+  una también en su reintento. En T9, Google cortó la conexión sin responder
+  (`httpx2.RemoteProtocolError`). Esa excepción no se atrapaba, así que el
+  script se cayó. Por eso el archivo quedó con `Estado: en curso (3 de 5)` y
+  `Intentos HTTP: 6`, aunque el registro de cuota contó 8 (los 2 de más son
+  de T9). Se arregló en `_llamar_modelo` (`src/agente.py`): un corte de
+  conexión ahora se trata como un 5xx (un reintento y se corta la pregunta,
+  sin tirar abajo la corrida). Todavía no se probó contra la API.
+- Falta todo el día 2: **T1, T7, T8, T9 y T10**, y después la ronda 1
+  (T5 del día 1 más las fallas nuevas):
+  `.venv/Scripts/python.exe src/correr_preguntas.py --solo T7,T8,T9,T10,T1 --nota "Día 2: T7-T10 y T1"`.
+
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
 
