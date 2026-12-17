@@ -11,6 +11,7 @@ Mi objetivo es ENTENDER cada pieza, no solo que funcione.
 - Comentarios en el código en español, explicando el porqué, no el qué.
 - No agregues funcionalidades que no pedí.
 - Si hay varias opciones de diseño, decime cuál elegís y por qué.
+- Respondé siempre en español.
 
 ## Stack
 Python, DuckDB, API de Gemini, Git/GitHub.
