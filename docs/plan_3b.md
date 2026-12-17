@@ -10,7 +10,9 @@ tarea programada lanza cada tanda a las 06:00 con `claude -p`
 
 El día pendiente es el **N más chico** que todavía no tiene
 `docs/corridas/resumen_dia_N.md`. No depende del calendario: si un día no se
-corre, al siguiente se retoma donde quedó.
+corre, al siguiente se retoma donde quedó. Un día con preguntas fallidas por
+Gemini queda abierto (sin resumen) aunque la tanda haya seguido con los
+siguientes (regla 7): por eso puede haber días posteriores ya cerrados.
 
 Una tanda puede hacer **más de un día**: si termina el día pendiente y todavía
 quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
@@ -48,7 +50,7 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   Después se escribe `resumen_dia_1.md` con T2–T6 (ambas corridas).
   Evaluación preliminar: T2, T3 y T4 bien; T5 a medias (da UYU y USD por
   separado, pero no aclara que no se suman).
-- Desde ese corte, cada llamada a Gemini tiene un timeout de 90 s y
+- Desde ese corte, cada llamada a Gemini tiene un timeout (90 s, 180 s desde el 17/12) y
   `correr_preguntas.py` guarda el archivo después de cada pregunta, con una
   línea `Estado` (en curso, completa o cortada).
 - **Cambios del 14/12, después de la tanda.** El registro de cuota ahora cuenta
@@ -73,6 +75,13 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   de T9). Se arregló en `_llamar_modelo` (`src/agente.py`): un corte de
   conexión ahora se trata como un 5xx (un reintento y se corta la pregunta,
   sin tirar abajo la corrida). Todavía no se probó contra la API.
+- **Cambios del 17/12, después de la tanda.** El timeout a Gemini pasó de 90 a
+  **180 s**. El SDK manda ese valor a Google como deadline (header
+  `X-Server-Timeout`), y los 504 "Deadline expired" eran ese deadline vencido.
+  Las vueltas no eran largas por el thinking (ninguna pregunta pasó de ~2.000
+  tokens de salida), sino que esperaban en una cola saturada (el mismo día hubo
+  un 503 "high demand"), así que no se limitó el thinking. Una pregunta
+  fallida ya no corta la tanda: ver regla 7.
 - Falta todo el día 2: **T1, T7, T8, T9 y T10**, y después la ronda 1
   (T5 del día 1 más las fallas nuevas):
   `.venv/Scripts/python.exe src/correr_preguntas.py --solo T7,T8,T9,T10,T1 --nota "Día 2: T7-T10 y T1"`.
@@ -114,18 +123,37 @@ primero; todas acertadas). No se repite:
 6. **Cómo se evalúa:** cada respuesta se compara contra el comportamiento
    esperado de `docs/preguntas_trampa.md`. Las de regresión, contra
    `docs/respuestas_esperadas/respuestas.md` (la lee quien evalúa, nunca el agente).
-7. **Si la tanda se corta** (cuota agotada, errores 5xx o timeouts repetidos): commitear lo
-   que se haya hecho y **no** escribir `resumen_dia_N.md`, así la próxima tanda
-   retoma ese mismo día con lo que falte (las corridas ya hechas están en
-   `docs/corridas/`).
+7. **Una pregunta fallida no corta la tanda.** Si una pregunta falla por un
+   5xx, un timeout o un corte de conexión (después de su único reintento),
+   `correr_preguntas.py` la anota como fallida en la corrida y sigue con la
+   siguiente. La tanda también sigue: con las demás preguntas del día y, si
+   sobra cuota, con el día siguiente (regla 8), siempre dentro del tope de 15
+   (regla 2; `correr_preguntas.py` además no manda ningún intento pasado el
+   tope, ni a mitad de una pregunta).
+   - Un día con alguna pregunta fallida **no se cierra**: no se escribe su
+     `resumen_dia_N.md`. Se commitea lo hecho y en este archivo, en "Estado del
+     día N", se anota qué preguntas fallaron y el comando para reintentarlas.
+   - La tanda siguiente **empieza reintentando las fallidas** del día abierto
+     más chico. Si salen bien, escribe su resumen y sigue con el próximo día
+     sin resumen.
+   - Si el día tiene una ronda de correcciones, se corrige solo sobre las
+     preguntas que tienen respuesta. Las fallidas se evalúan cuando se reintentan.
+   - **Solo un 429** (cuota diaria agotada según Google) **corta todo**: la
+     corrida deja de mandar preguntas, se commitea lo hecho y la tanda termina.
+     Lo mismo si se llega al tope de 15.
+   - En el archivo de corrida, `Estado: con fallas (…)` quiere decir que corrió
+     todas las preguntas y alguna falló; `Estado: cortada (…)` quiere decir que
+     quedaron preguntas sin correr (429 o tope).
 8. **Si sobra cuota, se sigue con el día siguiente.** Al terminar un día:
    escribir su `resumen_dia_N.md` y hacer commit y push de ese día **antes** de
    empezar el otro, así cada día queda cerrado aunque el siguiente se corte.
    Después mirar el aviso de cuota de `correr_preguntas.py`: si quedan intentos
    dentro del tope de 15, seguir con el día N+1, con las mismas reglas (sobre
-   todo la 2: achicar con `--solo` para no pasar de 15, y la 7: si se corta, no
-   escribir su resumen). Si no queda ninguno, la tanda termina ahí. Cada día
-   terminado tiene su propio resumen; nunca se juntan dos días en uno.
+   todo la 2: achicar con `--solo` para no pasar de 15, y la 7: si alguna
+   pregunta falló, no escribir su resumen). Si un día queda abierto por
+   preguntas fallidas, también se sigue con el siguiente. Si no queda ningún
+   intento, la tanda termina ahí. Cada día terminado tiene su propio resumen;
+   nunca se juntan dos días en uno.
 
 ## Resumen del día (`docs/corridas/resumen_dia_N.md`)
 

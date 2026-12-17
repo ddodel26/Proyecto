@@ -140,9 +140,12 @@ def main():
             break
         print(f"{id_}: {pregunta}", flush=True)
         try:
-            r = preguntar(pregunta, capa_en_prompt=capa_en_prompt)
+            r = preguntar(pregunta, capa_en_prompt=capa_en_prompt, respetar_tope=True)
         except RuntimeError as e:
-            # Se registra y se sigue: una falla de la API no invalida el resto.
+            # Se registra y se sigue: un 5xx, un timeout o un corte de conexión
+            # (ya reintentados una vez en _llamar_modelo) suelen ser de esa
+            # pregunta en ese momento, no de las que siguen. Si lo que se agotó
+            # es el tope propio, el control del principio del bucle corta.
             secciones.append(f"### {id_} — {caso}\n\n**Pregunta:** {pregunta}\n\n**Error:** {e}\n")
             filas_resumen.append(f"| {id_} | error | — | — | — |")
             fallidas.append((id_, str(e)))
@@ -190,7 +193,10 @@ def estado_final(preguntas, secciones, fallidas):
     detalle += [f"falló {id_}: {recortar(msg.splitlines()[0], 100)}" for id_, msg in fallidas]
     if sin_correr:
         detalle.append("sin correr: " + ", ".join(sin_correr))
-    return "cortada (" + "; ".join(detalle) + ")"
+    # "cortada" solo si quedaron preguntas sin correr (429 o tope). Si corrieron
+    # todas y alguna falló, la corrida no se cortó: esas se reintentan en la
+    # tanda siguiente (regla 7 de docs/plan_3b.md).
+    return ("cortada (" if sin_correr else "con fallas (") + "; ".join(detalle) + ")"
 
 
 if __name__ == "__main__":

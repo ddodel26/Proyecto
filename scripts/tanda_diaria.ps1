@@ -24,8 +24,18 @@ function Disable-Tanda {
     Write-Log "Plan de 4 días completo: tarea desactivada."
 }
 
+function Test-PlanCompleto {
+    # Hacen falta los 4 resúmenes y no solo el del día 4: un día con preguntas
+    # fallidas queda abierto mientras la tanda sigue con los siguientes
+    # (regla 7 de docs/plan_3b.md), así que el día 4 puede cerrarse antes.
+    foreach ($n in 1..4) {
+        if (-not (Test-Path (Join-Path $Raiz "docs\corridas\resumen_dia_$n.md"))) { return $false }
+    }
+    return $true
+}
+
 # 1. ¿Ya terminó el plan? Entonces no hay nada que hacer.
-if (Test-Path (Join-Path $Raiz "docs\corridas\resumen_dia_4.md")) {
+if (Test-PlanCompleto) {
     Disable-Tanda
     exit 0
 }
@@ -83,6 +93,6 @@ Write-Log "Lanzando claude -p"
 Write-Log "claude terminó con código $LASTEXITCODE"
 
 # 4. Si con esta tanda se completó el plan, la tarea se desactiva sola.
-if (Test-Path (Join-Path $Raiz "docs\corridas\resumen_dia_4.md")) {
+if (Test-PlanCompleto) {
     Disable-Tanda
 }

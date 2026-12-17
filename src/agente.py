@@ -42,9 +42,15 @@ MODELO_POR_DEFECTO = "gemini-3.8-flash"
 MAX_VUELTAS = 8
 
 # Segundos máximos de espera por una respuesta de Gemini. Sin tope, una llamada
-# colgada frena todo sin avisar (pasó en la tanda del 13/12). Una vuelta normal
-# tarda segundos; 90 deja margen para respuestas largas con thinking.
-TIMEOUT_GEMINI_S = 90
+# colgada frena todo sin avisar (pasó en la tanda del 13/12).
+# Ojo: el SDK no solo corta del lado nuestro, también manda este valor al
+# servidor (header X-Server-Timeout) y Google lo usa como deadline. Si no
+# termina a tiempo devuelve 504 "Deadline expired" (T6 el 15/12, T7 y T8 el
+# 17/12). Con 90 s se cortaban vueltas que no eran largas (<1.000 tokens de
+# salida, thinking incluido) sino que esperaban en una cola saturada (el mismo
+# día hubo 503 "high demand"). Esperar más no gasta cuota: lo que la gasta es
+# el reintento. Por eso se sube el tiempo y no se limita el thinking.
+TIMEOUT_GEMINI_S = 180
 
 # Tope de filas que se le devuelven al modelo: cada fila son tokens que se
 # reenvían en todas las vueltas siguientes.
@@ -277,10 +283,14 @@ def ejecutar_herramienta(con, nombre, args, traza):
         return {"error": str(e)}
 
 
-def preguntar(pregunta, traza=False, capa_en_prompt=True):
+def preguntar(pregunta, traza=False, capa_en_prompt=True, respetar_tope=False):
     """Contesta una pregunta. Devuelve un dict con modelo, respuesta, uso por
     vuelta (tokens de entrada y salida) y pasos (cada herramienta pedida, con
-    sus parámetros y lo que recibió el modelo)."""
+    sus parámetros y lo que recibió el modelo).
+
+    respetar_tope: si es True, no manda ningún intento HTTP una vez alcanzado
+    el tope diario propio (cuota.TOPE_DIARIO), ni siquiera a mitad de la
+    pregunta. Lo usa correr_preguntas.py; el uso manual solo avisa."""
     load_dotenv()
     modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
     # Toma GEMINI_API_KEY del entorno. El timeout va en milisegundos.
@@ -314,7 +324,8 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
         print(f"Modelo: {modelo}\nPregunta: {pregunta}")
 
     for vuelta in range(1, MAX_VUELTAS + 1):
-        respuesta = _llamar_modelo(cliente, modelo, historial, config, traza)
+        respuesta = _llamar_modelo(cliente, modelo, historial, config, traza,
+                                   respetar_tope=respetar_tope)
 
         u = respuesta.usage_metadata
         # Los tokens de "thinking" se cobran como salida.
@@ -361,7 +372,7 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True):
 
 
 def _llamar_modelo(cliente, modelo, historial, config, traza,
-                   reintentos_5xx=1, reintentos_timeout=1):
+                   reintentos_5xx=1, reintentos_timeout=1, respetar_tope=False):
     # Los 5xx (ej. 503 "modelo saturado") son de Google y suelen ser pasajeros:
     # se reintenta. Los 4xx (clave, cuota, parámetros) no se arreglan
     # reintentando, así que cortan enseguida.
@@ -369,6 +380,13 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
     # 15 intentos por día, una vuelta trabada no puede llevarse 4.
     fallas_5xx = fallas_timeout = 0
     while True:
+        # Ahora que una pregunta fallida no corta la tanda, se pueden encadenar
+        # más intentos: el tope se mira antes de CADA intento (también
+        # reintentos y vueltas de una pregunta ya empezada), no solo antes de
+        # cada pregunta.
+        if respetar_tope and cuota.restantes(modelo) == 0:
+            raise RuntimeError(f"Tope propio de {cuota.TOPE_DIARIO} intentos del día alcanzado: "
+                               "no se manda el pedido.")
         # Se cuenta ANTES de mandar, cada intento: respondido, 5xx, 429 o
         # timeout. No sabemos qué intentos fallidos cobra Google (el 14/12
         # contó 20 pedidos para 8 vueltas del agente), así que se cuentan
