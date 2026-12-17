@@ -58,6 +58,9 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   y el corte de `correr_preguntas.py`, y la tanda diaria. Cada corrida anota `Intentos HTTP a Gemini: N`.
   El `Estado` dice "completa" solo si ninguna pregunta falló; si no, dice
   "cortada" con cuál falló y por qué.
+- **Tanda del 17/12: día 1 terminado.** T6 salió bien
+  (`docs/corridas/2026-12-17_0743.md`, 3 intentos HTTP). Resumen en
+  `docs/corridas/resumen_dia_1.md`.
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
