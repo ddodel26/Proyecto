@@ -82,9 +82,24 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   tokens de salida), sino que esperaban en una cola saturada (el mismo día hubo
   un 503 "high demand"), así que no se limitó el thinking. Una pregunta
   fallida ya no corta la tanda: ver regla 7.
-- Falta todo el día 2: **T1, T7, T8, T9 y T10**, y después la ronda 1
-  (T5 del día 1 más las fallas nuevas):
-  `.venv/Scripts/python.exe src/correr_preguntas.py --solo T7,T8,T9,T10,T1 --nota "Día 2: T7-T10 y T1"`.
+- **Tanda del 18/12: día 2 abierto, tope de 15 alcanzado.**
+  - `docs/corridas/2026-12-18_1051.md` (11 intentos HTTP): T1, T7 y T10
+    respondieron; T8 y T9 dieron 503 "high demand", también en el reintento.
+    Evaluación preliminar: **T1 bien** (pide métrica, período y cortes),
+    **T7 bien** (dice que no hay período de 45 días ni rangos libres, lo cual es
+    cierto: `periodo` es un enum, y ofrece los que existen), **T10 bien** (pide
+    criterio y período). Ninguna necesita corrección.
+  - **Ronda 1, hecha sobre T5:** en el system prompt (`src/agente.py`, "Cómo
+    responder") se agregó que, si piden un total y hay montos en las dos
+    monedas, los dé por separado y diga explícitamente que no se suman porque
+    los datos no tienen cotización. **Todavía no se probó:** T5 dio 503
+    (`2026-12-18_1108.md`) y 504 (`2026-12-18_1108_2.md`), 2 intentos cada una.
+  - Falta: **T8, T9 y T5** (T5 para validar la corrección de la ronda 1).
+    T8 y T9 se evalúan al reintentarse; si fallan, su corrección va a la
+    ronda 2 (día 3). Comando:
+    `.venv/Scripts/python.exe src/correr_preguntas.py --solo T8,T9,T5 --nota "Día 2: reintento T8, T9 y T5 (ronda 1)"`.
+    Si salen, se escribe `resumen_dia_2.md` con las tres corridas del 18/12
+    más esta.
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
