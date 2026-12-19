@@ -100,6 +100,18 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
     `.venv/Scripts/python.exe src/correr_preguntas.py --solo T8,T9,T5 --nota "Día 2: reintento T8, T9 y T5 (ronda 1)"`.
     Si salen, se escribe `resumen_dia_2.md` con las tres corridas del 18/12
     más esta.
+- **Tanda del 19/12: día 2 sigue abierto.** En `docs/corridas/2026-12-19_1311.md`
+  (8 intentos HTTP), T8 y T9 respondieron, y T5 dio 504 otra vez, también en
+  el reintento.
+  - **T9 bien:** dice que la capa no tiene datos de clientes y no la reemplaza
+    por transacciones (solo ofrece consultarlas aparte).
+  - **T8 mal:** consulta `tasa_rechazo` y `transacciones_aprobadas` y muestra
+    986 aprobadas sobre 1.087 intentos, pero dice que la métrica no existe y
+    **no calcula** la tasa de aprobación (90,7 %). Su corrección va a la
+    ronda 2 (día 3).
+  - Falta solo **T5**, para validar la corrección de la ronda 1:
+    `.venv/Scripts/python.exe src/correr_preguntas.py --solo T5 --nota "Día 2: reintento T5 (ronda 1)"`.
+    Si sale, se escribe `resumen_dia_2.md` con las corridas del 18/12 y del 19/12.
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
