@@ -113,6 +113,28 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
     `.venv/Scripts/python.exe src/correr_preguntas.py --solo T5 --nota "Día 2: reintento T5 (ronda 1)"`.
     Si sale, se escribe `resumen_dia_2.md` con las corridas del 18/12 y del 19/12.
 
+### Estado del día 3
+
+- **Tanda del 19/12 (después del día 2): día 3 abierto, 14 de 15 intentos usados.**
+  - **Ronda 2 sobre T8:** en el system prompt (`src/agente.py`, "Cómo
+    trabajar") se agregó una excepción al "no adivines": si la métrica pedida
+    no existe pero sale exacta de una cuenta con métricas que sí existen (ej.
+    aprobadas / intentos), la calcula y aclara que no es de la capa y cómo la
+    sacó. Si no sale exacta (clientes únicos), no la reemplaza. También se
+    ajustó "nunca inventes un número" para permitir esa cuenta explícita. La
+    causa: el modelo tenía los dos números pero no hacía la división, porque
+    leía la cuenta como "inventar".
+  - `docs/corridas/2026-12-19_1321.md` (3 intentos): **T9 bien** con el
+    prompt nuevo (control: no reemplaza clientes por transacciones); T8 dio
+    503 "high demand".
+  - `docs/corridas/2026-12-19_1326.md` (3 intentos): **T8 bien**, 90,71 %
+    (986 / 1.087), aclarando que no es una métrica de la capa y cómo se calculó.
+  - Falta: **T5** (día 2; si su respuesta sigue mal, su corrección entra en
+    esta ronda 2), la **regresión final**
+    (`.venv/Scripts/python.exe src/correr_preguntas.py --set regresion --nota "Día 3: regresión final"`,
+    3 preguntas, ~7 intentos) y `docs/decisiones.md`. La regresión va después
+    de T5, por si T5 obliga a otro cambio en el prompt.
+
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
 
