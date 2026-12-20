@@ -112,6 +112,12 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   - Falta solo **T5**, para validar la corrección de la ronda 1:
     `.venv/Scripts/python.exe src/correr_preguntas.py --solo T5 --nota "Día 2: reintento T5 (ronda 1)"`.
     Si sale, se escribe `resumen_dia_2.md` con las corridas del 18/12 y del 19/12.
+- **20/12: día 2 cerrado.** T5 respondió bien con la ronda 1
+  (`docs/corridas/2026-12-20_1749_T5_diagnostico.md`, 2 intentos). Se corrió
+  con traza para diagnosticar los 504: usó 194 y 268 tokens de thinking, pero
+  cada llamada tardó 60 y 80 s. Era espera de Google, no un razonamiento largo,
+  así que no se tocó el prompt ni el thinking. Detalle en
+  `docs/corridas/resumen_dia_2.md`.
 
 ### Estado del día 3
 
@@ -134,6 +140,15 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
     (`.venv/Scripts/python.exe src/correr_preguntas.py --set regresion --nota "Día 3: regresión final"`,
     3 preguntas, ~7 intentos) y `docs/decisiones.md`. La regresión va después
     de T5, por si T5 obliga a otro cambio en el prompt.
+- **Tanda del 20/12 (manual, tope de 8 intentos ese día): día 3 sigue abierto.**
+  T5 salió bien sin cambios al prompt (día 2 cerrado), así que se corrió la
+  regresión con el prompt final: `docs/corridas/2026-12-20_1753.md`
+  (6 intentos). **P02 bien** (986) y **P11 bien** (los 10 comercios y tasas
+  coinciden con la hoja). **P19** se cortó en la vuelta 3 por el tope de 8.
+  - Falta: **P19**
+    (`.venv/Scripts/python.exe src/correr_preguntas.py --set regresion --solo P19 --nota "Día 3: regresión final, P19"`,
+    ~3 intentos) y `docs/decisiones.md`. Si P19 sale bien, se escribe
+    `resumen_dia_3.md`.
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
