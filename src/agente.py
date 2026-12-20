@@ -50,6 +50,9 @@ MAX_VUELTAS = 8
 # salida, thinking incluido) sino que esperaban en una cola saturada (el mismo
 # día hubo 503 "high demand"). Esperar más no gasta cuota: lo que la gasta es
 # el reintento. Por eso se sube el tiempo y no se limita el thinking.
+# Confirmado el 20/12 con T5, que había dado 4 veces 504: cada vuelta tardó
+# 60-80 s con menos de 300 tokens de thinking. La demora es de la cola de
+# Google, no del razonamiento.
 TIMEOUT_GEMINI_S = 180
 
 # Tope de filas que se le devuelven al modelo: cada fila son tokens que se
@@ -401,10 +404,19 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
         # contó 20 pedidos para 8 vueltas del agente), así que se cuentan
         # todos: mejor sobreestimar que quedarse corto.
         cuota.registrar_llamada(modelo)
+        # Se mide cada intento, también los fallidos: con un 504 no hay
+        # usage_metadata, y el tiempo es el único dato para saber si el modelo
+        # estuvo pensando hasta el deadline o si el error llegó enseguida.
+        inicio = time.monotonic()
         try:
-            return cliente.models.generate_content(model=modelo, contents=historial,
-                                                   config=config)
+            respuesta = cliente.models.generate_content(model=modelo, contents=historial,
+                                                        config=config)
+            if traza:
+                print(f"  (Gemini respondió en {time.monotonic() - inicio:.1f} s)")
+            return respuesta
         except errors.ServerError as e:
+            if traza:
+                print(f"  (Error {e.code} después de {time.monotonic() - inicio:.1f} s)")
             fallas_5xx += 1
             if fallas_5xx > reintentos_5xx:
                 raise RuntimeError(f"Error {e.code} del servidor de Gemini tras {reintentos_5xx} "
