@@ -1,5 +1,17 @@
 # Plan de tandas de la etapa 3b
 
+> **Etapa cerrada el 21/12/2026.** Resultado final:
+> [corridas/resumen_3b.md](corridas/resumen_3b.md).
+> - Las 10 preguntas trampa tienen al menos una respuesta correcta.
+> - **Pasan a la evaluación completa de la etapa 5:** P19 de regresión y la
+>   pasada final de las 10 preguntas trampa con el prompt final.
+> - La tarea programada "Portfolio - tandas 3b" quedó deshabilitada (no
+>   borrada). No hay que volver a habilitarla: como los días 3 y 4 no tienen
+>   resumen propio, seguiría lanzando tandas.
+>
+> Lo que sigue queda como registro de cómo se trabajó; los "falta" y los
+> comandos pendientes de los días 3 y 4 ya no se ejecutan en esta etapa.
+
 La etapa 3b (robustez ante preguntas mal formuladas) se hace en tandas diarias,
 porque el plan gratuito de Gemini permite 20 llamadas por día y por modelo. La
 cuota se renueva a la medianoche hora del Pacífico (05:00 hora local), y una
@@ -119,7 +131,7 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
   así que no se tocó el prompt ni el thinking. Detalle en
   `docs/corridas/resumen_dia_2.md`.
 
-### Estado del día 3
+### Estado del día 3 (cerrado sin P19, que pasa a la etapa 5)
 
 - **Tanda del 19/12 (después del día 2): día 3 abierto, 14 de 15 intentos usados.**
   - **Ronda 2 sobre T8:** en el system prompt (`src/agente.py`, "Cómo
@@ -158,7 +170,7 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
     franja: 20/11/2026 20:00, 45,45 %, código 91), se escribe
     `resumen_dia_3.md`.
 
-### Estado del día 4
+### Estado del día 4 (no se completó, pasa a la etapa 5)
 
 - **Tanda del 21/12: abierto, sin ninguna respuesta.** En
   `docs/corridas/2026-12-21_1033.md` (8 intentos), T1, T2, T3 y T4 dieron 503,
