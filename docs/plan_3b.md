@@ -149,6 +149,23 @@ quedan intentos dentro del tope de 15, sigue con el siguiente (ver regla 8).
     (`.venv/Scripts/python.exe src/correr_preguntas.py --set regresion --solo P19 --nota "Día 3: regresión final, P19"`,
     ~3 intentos) y `docs/decisiones.md`. Si P19 sale bien, se escribe
     `resumen_dia_3.md`.
+- **Tanda del 21/12: día 3 sigue abierto, 14 de 15 intentos usados.** Gemini
+  estuvo saturado durante toda la tanda (10:28 a 10:35): P19 dio 503 "high
+  demand" en `docs/corridas/2026-12-21_1028.md` (4 intentos) y otra vez en
+  `docs/corridas/2026-12-21_1034.md` (2 intentos), también en los reintentos.
+  - `docs/decisiones.md`: **escrito.** El prompt no cambió.
+  - Falta solo **P19**, con el mismo comando de arriba. Si sale bien (una sola
+    franja: 20/11/2026 20:00, 45,45 %, código 91), se escribe
+    `resumen_dia_3.md`.
+
+### Estado del día 4
+
+- **Tanda del 21/12: abierto, sin ninguna respuesta.** En
+  `docs/corridas/2026-12-21_1033.md` (8 intentos), T1, T2, T3 y T4 dieron 503,
+  también en el reintento.
+  - Faltan las **10 preguntas**, después de P19 y partidas en dos por el tope:
+    1. `.venv/Scripts/python.exe src/correr_preguntas.py --solo T1,T2,T3,T4,T5 --nota "Día 4: tabla final, T1-T5"`
+    2. `.venv/Scripts/python.exe src/correr_preguntas.py --solo T6,T7,T8,T9,T10 --nota "Día 4: tabla final, T6-T10"`
 
 **Línea base del experimento** (corridas de la etapa 3a, con `listar_capa`
 primero; todas acertadas). No se repite:
