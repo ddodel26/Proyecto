@@ -85,3 +85,62 @@ No es un cambio al prompt, pero afectó qué se podía validar.
   thinking en llamadas de 60 y 80 s. La demora era espera de Google, no
   razonamiento. Subir el timeout no elimina los errores: T5 volvió a dar 504
   con 180 s, y los 503 por alta demanda siguen apareciendo.
+
+# Decisiones de la etapa 3c
+
+Conversación, preguntas de "por qué", errores y vacíos, límite de vueltas.
+Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
+
+## 6. Conversación: el historial completo se reenvía en cada llamada
+
+- **Cambio:** `preguntar` pasó a una clase `Sesion` que guarda el historial
+  entre turnos. `python src/agente.py --chat` abre una conversación.
+  `preguntar()` sigue con la misma firma para `correr_preguntas.py`.
+- **Por qué así:** el modelo no recuerda nada entre llamadas. La memoria es el
+  historial, que incluye las llamadas a herramientas y sus resultados. Así "¿y
+  por rubro?" ve los datos anteriores sin volver a consultarlos.
+- **Costo:** cada llamada reenvía toda la conversación, así que la entrada por
+  llamada crece con cada turno y el total crece más rápido que lineal. En la
+  prueba pasó de 3.113 a 7.978 tokens por llamada en 3 turnos. Se muestran el
+  turno y el acumulado para que se vea. Opciones si hiciera falta (no se
+  hicieron): recortar resultados viejos de herramientas, resumir turnos
+  anteriores o limitar la cantidad de turnos.
+- **Si un turno falla** (503, timeout), el historial vuelve a como estaba. Si
+  no, queda una llamada a herramienta sin respuesta, o una pregunta sin
+  contestar que el modelo leería como parte de la conversación.
+
+## 7. Filtrar un día en una comparación contra semanas anteriores
+
+- **Falla:** `desvio_facturacion_vs_4_semanas` filtrado a `fecha = 2026-11-18`
+  devolvía vacío: el filtro recortaba también la serie de referencia (los 4
+  miércoles anteriores).
+- **Cambio:** en esa comparación, los filtros de calendario (`fecha`, `mes`,
+  `dia_semana`) se aplican sobre el resultado ya comparado. Validado contra la
+  hoja de la P18 en `validar_semantica.py`.
+- **Contra el período anterior (`variacion_facturacion`, `aumento_facturacion`)
+  se da un error:** el período anterior no contiene el día filtrado, así que no
+  hay referencia posible. El error dice que se use el desvío contra 4 semanas.
+
+## 8. Resultados vacíos: aviso y valores que existen
+
+- **Falla:** un vacío volvía como `filas: []` sin explicación, y un total sin
+  cortes sobre nada volvía como una fila con `null`.
+- **Cambio:** los dos casos llevan un `aviso` (no es un 0) y, por cada filtro,
+  los valores que existen en ese período, para que el modelo corrija un valor
+  mal escrito. Además, `ejecutar_herramienta` atrapa cualquier excepción.
+
+## 9. Al llegar a MAX_VUELTAS, respuesta parcial
+
+- **Antes:** se cortaba con un mensaje fijo, y lo que había encontrado se perdía.
+- **Cambio:** la última vuelta va con `function_calling_config` en modo NONE y
+  un aviso para que cierre con lo que tiene. Sale marcada como parcial. Usa la
+  misma llamada que antes se gastaba en pedir otra herramienta.
+
+## 10. System prompt: "por qué", vacíos y repreguntas
+
+- Una sección genérica para preguntas de "por qué": confirmar el hecho contra
+  una referencia, abrir por una dimensión a la vez, decir cuándo un corte no
+  explica la diferencia, separar volumen de rechazos, y separar hechos de
+  hipótesis. No menciona el 18/11.
+- Qué hacer ante un vacío o un error (reformular una vez, no repetir lo mismo),
+  cómo filtrar un día puntual, y que una repregunta corta sigue a la anterior.

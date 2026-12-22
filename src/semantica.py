@@ -27,6 +27,11 @@ RUTA_CAPA = Path(__file__).resolve().parent.parent / "semantica" / "capa_semanti
 # meter SQL arbitrario por el operador.
 OPERADORES = {">", ">=", "<", "<=", "=", "<>"}
 
+# Dimensiones que recortan el calendario. En una comparación entre fechas
+# (contra el período anterior o contra semanas anteriores) no se pueden aplicar
+# igual a lo actual y a la referencia: la referencia está en OTRAS fechas.
+FILTROS_DE_CALENDARIO = {"fecha", "mes", "dia_semana"}
+
 @lru_cache
 def cargar_capa(ruta=RUTA_CAPA):
     """Lee el YAML una sola vez por ruta: no cambia durante la ejecución."""
@@ -157,11 +162,7 @@ def _sql_simple(capa, nombre, dims, rango, filtros, filtros_extra):
     condiciones = [c.replace("{fecha}", columna_fecha)
                    for c in list(m.get("filtros_obligatorios", [])) + list(filtros_extra)]
     condiciones += [f"{columna_fecha} >= ({desde})", f"{columna_fecha} < ({hasta})"]
-    for d, valor in filtros.items():
-        if isinstance(valor, (list, tuple)):
-            condiciones.append(f"{dim_sql(d)} IN ({', '.join(_literal(v) for v in valor)})")
-        else:
-            condiciones.append(f"{dim_sql(d)} = {_literal(valor)}")
+    condiciones += [_condicion(dim_sql(d), valor) for d, valor in filtros.items()]
 
     select = [f"{dim_sql(d)} AS {d}" for d in dims] + [f"{m['expresion']} AS {nombre}"]
     sql = ("SELECT " + ",\n       ".join(select)
@@ -204,6 +205,17 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         def_periodo = capa["periodos"][periodo]
         if "anterior" not in def_periodo:
             raise ValueError(f"El período '{periodo}' no tiene período anterior definido.")
+        # Acá no hay un arreglo que tenga sentido: si se filtra el 18/11, el
+        # período anterior no contiene ese día y la referencia queda vacía. Un
+        # error que diga qué usar es mejor que un resultado vacío sin explicación.
+        de_calendario = sorted(set(filtros) & (FILTROS_DE_CALENDARIO | {"franja_hora"}))
+        if de_calendario:
+            raise ValueError(
+                f"La métrica '{nombre}' compara contra el período anterior, y un filtro de "
+                f"{', '.join(de_calendario)} dejaría la referencia vacía (el período anterior "
+                "no tiene esas fechas). Para comparar un día puntual usá "
+                "desvio_facturacion_vs_4_semanas con la dimensión fecha (ahí el filtro de "
+                "fecha sí funciona), o consultá la métrica base para cada fecha por separado.")
         sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
         sql_r = _sql_metrica(capa, base, dims, _rango(def_periodo["anterior"]), filtros,
                              filtros_extra, periodo)
@@ -219,17 +231,28 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         # Se calcula la serie diaria desde 28 días antes del período, para tener
         # las 4 semanas de referencia del primer día.
         desde, hasta = rango
-        sql_serie = _sql_metrica(capa, base, dims, (f"({desde}) - 28", hasta), filtros,
+        # Los filtros de calendario (ej. fecha = 18/11) no pueden entrar a la
+        # serie: dejarían afuera los días de referencia (11/11, 04/11...) y el
+        # resultado saldría vacío. Se aplican después, sobre la fecha de cada
+        # fila ya comparada: "de los días comparados, mostrame este".
+        de_calendario = {d: v for d, v in filtros.items() if d in FILTROS_DE_CALENDARIO}
+        filtros_serie = {d: v for d, v in filtros.items() if d not in FILTROS_DE_CALENDARIO}
+        sql_serie = _sql_metrica(capa, base, dims, (f"({desde}) - 28", hasta), filtros_serie,
                                  filtros_extra, periodo)
         otras = [d for d in dims if d != "fecha"]
         cruce = ["date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)"]
         cruce += [f"p.{d} IS NOT DISTINCT FROM a.{d}" for d in otras]
         select = [f"a.{d}" for d in dims] + [f"a.{c}" for c in cols_base]
         select += [f"AVG(p.{base}) AS {base}_referencia"]
+        donde = [f"a.fecha >= ({desde})", f"a.fecha < ({hasta})"]
+        # a.fecha ya es un día (DATE), y mes y día de la semana se derivan de
+        # él con la misma expresión de la dimensión.
+        donde += [_condicion(capa["dimensiones"][d]["sql"].replace("{fecha}", "a.fecha"), v)
+                  for d, v in de_calendario.items()]
         comparado = (f"WITH serie AS (\n{indent(sql_serie, '    ')}\n)\n"
                      "SELECT " + ",\n       ".join(select)
                      + "\nFROM serie a\nJOIN serie p ON " + "\n         AND ".join(cruce)
-                     + f"\nWHERE a.fecha >= ({desde}) AND a.fecha < ({hasta})"
+                     + "\nWHERE " + " AND ".join(donde)
                      + "\nGROUP BY ALL")
 
     elif comparacion == "total_del_periodo":
@@ -336,6 +359,13 @@ def _cruce(a, b, dims):
     if not dims:
         return "TRUE"
     return " AND ".join(f"{a}.{d} IS NOT DISTINCT FROM {b}.{d}" for d in dims)
+
+
+def _condicion(expresion, valor):
+    """expresion = valor, o expresion IN (...) si es una lista."""
+    if isinstance(valor, (list, tuple)):
+        return f"{expresion} IN ({', '.join(_literal(v) for v in valor)})"
+    return f"{expresion} = {_literal(valor)}"
 
 
 def _literal(valor):

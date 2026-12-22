@@ -1,0 +1,77 @@
+Tope de la sesión: 12; quedan 6
+Modelo: gemini-3.6-flash
+Pregunta: ¿Cuánto se facturó en el rubro 'super' el mes pasado?
+  (Gemini respondió en 2.9 s)
+
+--- Vuelta 1: 3120 tokens de entrada, 446 de salida (de ellos 397 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "facturacion", "periodo": "mes_pasado", "filtros": [{"valores": ["super"], "dimension": "rubro"}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT t.moneda AS moneda,
+                 SUM(t.monto) AS facturacion
+          FROM transacciones t
+               LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+               LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+          WHERE t.estado = 'aprobada'
+            AND t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE))
+            AND t.fecha_hora < (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+            AND c.rubro = 'super'
+          GROUP BY 1
+      ) AS resultado
+      ORDER BY moneda
+  Recibe: {"columnas": ["moneda", "facturacion"], "filas": [], "truncado": false, "aviso": "La consulta no devolvió datos (sin filas, o solo nulos): ningún dato cumple el período, los filtros y las condiciones pedidos. No es lo mismo que un valor 0. Revisá que los valores de los filtros existan (abajo, los que hay).", "valores_existentes": {"rubro": ["USD", "USD", "USD", "USD", "USD", "USD", "USD", "USD", "USD", "USD", "USD", "USD", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU", "UYU"]}}
+  (Gemini respondió en 1.2 s)
+
+--- Vuelta 2: 3777 tokens de entrada, 101 de salida (de ellos 62 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["rubro"], "periodo": "mes_pasado", "metrica": "facturacion"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT t.moneda AS moneda,
+                 c.rubro AS rubro,
+                 SUM(t.monto) AS facturacion
+          FROM transacciones t
+               LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+               LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+          WHERE t.estado = 'aprobada'
+            AND t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE))
+            AND t.fecha_hora < (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+          GROUP BY 1, 2
+      ) AS resultado
+      ORDER BY moneda, rubro
+  Recibe: {"columnas": ["moneda", "rubro", "facturacion"], "filas": [["USD", "Combustible", 333.11], ["USD", "Educación", 740.67], ["USD", "Electrodomésticos", 8415.37], ["USD", "Entretenimiento", 2556.62], ["USD", "Farmacias", 495.29], ["USD", "Hogar y ferretería", 1589.97], ["USD", "Indumentaria", 3287.05], ["USD", "Restaurantes", 1646.87], ["USD", "Salud", 843.83], ["USD", "Supermercados", 2611.12], ["USD", "Tecnología", 54442.41], ["USD", "Turismo", 93373.04], ["UYU", "Combustible", 4963986.12], ["UYU", "Educación", 2288815.46], ["UYU", "Electrodomésticos", 12901638.88], ["UYU", "Entretenimiento", 1504830.54], ["UYU", "Farmacias", 3796118.17], ["UYU", "Hogar y ferretería", 3800509.18], ["UYU", "Indumentaria", 12242875.56], ["UYU", "Restaurantes", 6157309.02], ["UYU", "Salud", 3674212.74], ["UYU" … (119 caracteres más)
+  (Gemini respondió en 1.6 s)
+
+--- Vuelta 3: 4395 tokens de entrada, 190 de salida (de ellos 139 de thinking)
+  El modelo pide: consultar_metrica({"filtros": [{"dimension": "rubro", "valores": ["Supermercados"]}], "metrica": "facturacion", "periodo": "mes_pasado"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT t.moneda AS moneda,
+                 SUM(t.monto) AS facturacion
+          FROM transacciones t
+               LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+               LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+          WHERE t.estado = 'aprobada'
+            AND t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) - INTERVAL 1 MONTH AS DATE))
+            AND t.fecha_hora < (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+            AND c.rubro = 'Supermercados'
+          GROUP BY 1
+      ) AS resultado
+      ORDER BY moneda
+  Recibe: {"columnas": ["moneda", "facturacion"], "filas": [["USD", 2611.12], ["UYU", 22131677.3]], "truncado": false}
+  (Gemini respondió en 2.8 s)
+
+--- Vuelta 4: 4646 tokens de entrada, 420 de salida (de ellos 312 de thinking)
+
+=== Respuesta ===
+En el rubro **Supermercados** (corregido de 'super'), la facturación durante el **mes pasado** (octubre de 2026) fue:
+
+* **Pesos (UYU):** $ 22.131.677,30
+* **Dólares (USD):** US$ 2.611,12
+
+*(Los montos en distintas monedas se presentan por separado ya que los datos no incluyen cotización para convertirlos).*
+
+[4 vueltas · tokens: 15.938 entrada / 1.157 salida · costo estimado: US$ 0,0163]
+Quedan 2 de 12

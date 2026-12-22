@@ -1,0 +1,36 @@
+Cuota de gemini-3.8-flash: quedan 15 de 15 intentos HTTP hoy (tope propio; Google permite 20)
+Modo conversación. Línea vacía o 'salir' para terminar.
+
+> Modelo: gemini-3.8-flash
+Pregunta: ¿Cuánto se facturó la semana pasada?
+  (Error 503 después de 35.0 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Error 504 después de 178.8 s)
+(No se pudo contestar: Error 504 del servidor de Gemini tras 1 reintento: Deadline expired before operation could complete.)
+
+> Modelo: gemini-3.8-flash
+Pregunta: ¿y por rubro?
+  (Error 504 después de 178.7 s)
+  (Error 504 del servidor; reintento en 5 s)
+  (Gemini respondió en 131.6 s)
+
+--- Vuelta 1: 3109 tokens de entrada, 306 de salida (de ellos 223 de thinking)
+
+=== Respuesta ===
+No tengo una pregunta previa en esta conversación para saber a qué métrica y período te referís. 
+
+Por favor, indicame qué te gustaría ver por rubro (por ejemplo: **facturación**, **intentos**, **tasa de rechazo**, etc.) y en qué período (como **ayer**, **la semana pasada**, **el mes pasado** o **el mes a la fecha**).
+
+Turno:        [1 vueltas · tokens: 3.109 entrada / 306 salida · costo estimado: US$ 0,0035]
+Conversación: [1 vueltas · tokens: 3.109 entrada / 306 salida · costo estimado: US$ 0,0035]
+
+> Modelo: gemini-3.8-flash
+Pregunta: ¿y comparado con la semana anterior?
+  (Error 504 después de 178.8 s)
+  (Error 504 del servidor; reintento en 5 s)
+  (Error 503 después de 7.1 s)
+(No se pudo contestar: Error 503 del servidor de Gemini tras 1 reintento: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.)
+
+> restantes 9
+
+[exited with code 0]

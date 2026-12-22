@@ -10,6 +10,7 @@ funciona por dentro:
 Uso:
     python src/agente.py "¿Cuánto se facturó la semana pasada?"
     python src/agente.py "..." --traza     # muestra cada paso
+    python src/agente.py --chat            # conversación con repreguntas
 
 El modelo sale de GEMINI_MODEL en .env (por defecto, MODELO_POR_DEFECTO).
 """
@@ -59,6 +60,18 @@ TIMEOUT_GEMINI_S = 180
 # reenvían en todas las vueltas siguientes.
 MAX_FILAS = 200
 
+# Ante un resultado vacío se le muestran al modelo los valores que sí existen
+# para cada filtro. Con 30 entran todos los rubros; los comercios se cortan.
+MAX_VALORES_EXISTENTES = 30
+
+# Se agrega al último turno cuando se llega a MAX_VUELTAS: en esa llamada el
+# modelo ya no puede pedir herramientas, así que tiene que cerrar con lo que hay.
+AVISO_ULTIMA_VUELTA = (
+    "Llegaste al máximo de consultas para esta pregunta y no podés hacer más. "
+    "Respondé ahora con lo que encontraste hasta acá: empezá diciendo que es una "
+    "respuesta parcial, da lo que sí está respaldado por los datos y aclará qué quedó "
+    "sin verificar o qué consulta faltaría.")
+
 # USD por millón de tokens (entrada, salida), Standard, de la página oficial de
 # precios de Gemini (consultada el 12/12/2026). La salida incluye los tokens de
 # "thinking". Ojo: el 1/1/2027 estos precios se duplican (1,50 / 7,50).
@@ -101,7 +114,17 @@ Cómo trabajar:
 - Después usá consultar_metrica. Si una pregunta necesita varias métricas, hacé
   varias consultas.
 - Si una herramienta devuelve un error, leelo: puede indicar parámetros mal
-  elegidos (corregilos) o un límite de los datos (explicáselo al usuario).
+  elegidos (corregilos y volvé a consultar) o un límite de los datos
+  (explicáselo al usuario). No repitas la misma consulta sin cambiar nada.
+- Si una consulta no devuelve filas, no es un 0: mirá el "aviso" y los
+  "valores_existentes". Si un filtro usó un valor que no existe (ej. mal
+  escrito), reformulá con el valor correcto y decí que lo corregiste. Si de
+  verdad no hay datos, decilo así.
+- Para un día puntual, usá un período que lo contenga y filtrá la dimensión
+  fecha con 'AAAA-MM-DD'.
+- En una conversación, una repregunta corta ("¿y por rubro?", "¿y el mes
+  anterior?") sigue a la anterior: misma métrica, período y filtros, salvo lo
+  que cambia. Decí en la respuesta qué entendiste.
 - Si la pregunta es ambigua, o pide algo que la capa no tiene (un período, una
   métrica o un corte que no existe), decilo y explicá qué falta. No adivines.
 - Excepción: si la métrica pedida no existe pero sale exacta de una cuenta con
@@ -112,6 +135,23 @@ Cómo trabajar:
   reemplaces por otra.
 - Nunca inventes un número que no salió de una herramienta o de una cuenta
   explícita con esos números.
+
+Preguntas de "por qué" (ej. por qué cayó o subió algo):
+- Primero confirmá el hecho: medí el valor y comparalo contra una referencia
+  normal (ej. el mismo día de la semana en semanas anteriores). Si no hubo un
+  cambio fuera de lo normal, decilo y no busques una causa.
+- Después abrilo por una dimensión a la vez (rubro, comercio, franja horaria,
+  moneda...), siempre contra la misma referencia, y buscá dónde se concentra la
+  diferencia. Seguí abriendo por ahí hasta encontrar dónde está.
+- Si la diferencia está repartida parejo entre todas las categorías de un
+  corte, ese corte no la explica: decilo y probá otro. Eso también es un hallazgo.
+- Para separar volumen de rechazos, mirá intentos y tasa de rechazo además
+  de la facturación: no es lo mismo que no haya habido compras que que se
+  hayan rechazado.
+- Pedí solo las filas que necesitás (filtros, orden y límite): cada resultado
+  se reenvía en todas las vueltas siguientes.
+- En la respuesta, separá lo que muestran los datos (dónde y cuánto) de lo que
+  es una hipótesis sobre la causa: los datos no dicen por qué pasó algo.
 
 Cómo responder:
 - En español, breve, empezando por la respuesta.
@@ -285,102 +325,222 @@ def declarar_herramientas():
 def ejecutar_herramienta(con, nombre, args, traza):
     # Los errores vuelven al modelo como resultado y no cortan el programa: un
     # "período no maduro" o una dimensión mal elegida es información para él.
+    # Se atrapa cualquier excepción, no solo las esperables: un argumento con un
+    # tipo raro (ej. un texto donde va un número) no puede tirar abajo una
+    # sesión de chat entera. El tipo va en el mensaje para poder diagnosticarlo.
     try:
         if nombre == "listar_capa":
             return listar_capa()
         if nombre == "consultar_metrica":
-            return consultar_metrica(con, args, traza)
+            resultado = consultar_metrica(con, args, traza)
+            # "Sin datos" no es solo cero filas: un total sin cortes sobre nada
+            # (SUM de ninguna fila) devuelve una fila con NULL.
+            if all(v is None for fila in resultado["filas"] for v in fila):
+                resultado.update(explicar_vacio(con, args))
+            return resultado
         return {"error": f"Herramienta desconocida: {nombre}"}
     except (ValueError, KeyError, duckdb.Error) as e:
         return {"error": str(e)}
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
-def preguntar(pregunta, traza=False, capa_en_prompt=True, respetar_tope=False):
-    """Contesta una pregunta. Devuelve un dict con modelo, respuesta, uso por
-    vuelta (tokens de entrada y salida) y pasos (cada herramienta pedida, con
-    sus parámetros y lo que recibió el modelo).
+def explicar_vacio(con, args):
+    """Un resultado vacío sin explicación invita al modelo a decir "0" o a
+    inventar. Se le dice qué significa y, para cada filtro, qué valores existen
+    en ese período, así puede ver si escribió mal un valor y reformular."""
+    aviso = {"aviso": ("La consulta no devolvió datos (sin filas, o solo nulos): ningún dato cumple el período, los "
+                       "filtros y las condiciones pedidos. No es lo mismo que un valor 0. "
+                       "Revisá que los valores de los filtros existan (abajo, los que hay).")}
+    capa = cargar_capa()
+    simple = _metrica_simple_de(capa, args["metrica"])
+    existentes = {}
+    for f in args.get("filtros", []):
+        d = f["dimension"]
+        try:
+            # La lista sale de la misma capa (una métrica simple del mismo
+            # modelo, cortada por esa dimensión): respeta el período, el modelo
+            # de la métrica y los demás filtros, sin SQL escrito a mano.
+            otros = {o["dimension"]: o["valores"] for o in args.get("filtros", [])
+                     if o["dimension"] != d and o["valores"]}
+            # Sin LIMIT en el SQL: con la columna moneda cada valor puede venir
+            # dos veces, así que se cortan después de sacar repetidos.
+            sql = armar_consulta(simple, dimensiones=[d], periodo=args["periodo"], filtros=otros)
+            cursor = con.execute(sql)
+            # Por nombre y no por posición: en métricas de montos la capa
+            # agrega la columna moneda adelante (el 22/12 se listaban monedas
+            # en vez de rubros por leer la primera columna).
+            i = [c[0] for c in cursor.description].index(d)
+            valores = list(dict.fromkeys(_a_json(fila[i]) for fila in cursor.fetchall()))
+        except Exception:
+            continue  # es una ayuda: si no se puede armar, va solo el aviso
+        if len(valores) > MAX_VALORES_EXISTENTES:
+            valores = valores[:MAX_VALORES_EXISTENTES] + ["(hay más)"]
+        existentes[d] = valores
+    if existentes:
+        aviso["valores_existentes"] = existentes
+    return aviso
+
+
+def _metrica_simple_de(capa, nombre):
+    # Para listar valores alcanza con contar filas del mismo modelo: un ratio
+    # se cuenta con su denominador y una derivada con su métrica base.
+    m = capa["metricas"][nombre]
+    if m["tipo"] == "ratio":
+        return _metrica_simple_de(capa, m["denominador"])
+    if m["tipo"] == "derivada":
+        return _metrica_simple_de(capa, m["metrica_base"])
+    return nombre
+
+
+class Sesion:
+    """Una conversación con el agente: cliente, conexión, config e historial.
+
+    El modelo no recuerda nada entre llamadas. La "memoria" es el historial,
+    que se le reenvía completo en cada llamada. Una pregunta suelta es una
+    sesión de un solo turno; en el modo --chat, cada repregunta se agrega al
+    mismo historial, así "¿y por rubro?" ve la pregunta y los datos anteriores.
 
     respetar_tope: si es True, no manda ningún intento HTTP una vez alcanzado
     el tope diario propio (cuota.TOPE_DIARIO), ni siquiera a mitad de la
-    pregunta. Lo usa correr_preguntas.py; el uso manual solo avisa."""
-    load_dotenv()
-    modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
-    # Toma GEMINI_API_KEY del entorno. El timeout va en milisegundos.
-    # attempts=1: el SDK no reintenta por su cuenta. En la versión actual ya es
-    # así por defecto, pero se deja explícito para que una actualización no
-    # agregue reintentos invisibles: cada intento gasta cuota y lo tenemos que
-    # contar nosotros (ver _llamar_modelo).
-    cliente = genai.Client(http_options=types.HttpOptions(
-        timeout=TIMEOUT_GEMINI_S * 1000,
-        retry_options=types.HttpRetryOptions(attempts=1)))
+    pregunta. Lo usa correr_preguntas.py; el uso manual solo avisa.
+    cliente: para las pruebas sin cuota (un modelo falso); None = Gemini.
+    """
 
-    # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
-    # escribir. Es la última barrera si algo se escapa.
-    con = duckdb.connect(str(RUTA_DB), read_only=True)
-    con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
-    datos_desde, datos_hasta = con.execute(
-        "SELECT CAST(MIN(fecha_hora) AS DATE), CAST(MAX(fecha_hora) AS DATE) FROM transacciones"
-    ).fetchone()
-    system_prompt = armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt)
+    def __init__(self, traza=False, capa_en_prompt=True, respetar_tope=False, cliente=None):
+        load_dotenv()
+        self.modelo = os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO
+        self.traza = traza
+        self.respetar_tope = respetar_tope
+        # Toma GEMINI_API_KEY del entorno. El timeout va en milisegundos.
+        # attempts=1: el SDK no reintenta por su cuenta. En la versión actual ya es
+        # así por defecto, pero se deja explícito para que una actualización no
+        # agregue reintentos invisibles: cada intento gasta cuota y lo tenemos que
+        # contar nosotros (ver _llamar_modelo).
+        self.cliente = cliente or genai.Client(http_options=types.HttpOptions(
+            timeout=TIMEOUT_GEMINI_S * 1000,
+            retry_options=types.HttpRetryOptions(attempts=1)))
 
-    config = types.GenerateContentConfig(system_instruction=system_prompt,
-                                         tools=declarar_herramientas())
-    # El historial es la "memoria" del agente: el modelo no guarda nada entre
-    # llamadas, así que en cada vuelta se le reenvía la conversación completa.
-    historial = [types.Content(role="user", parts=[types.Part(text=pregunta)])]
-    uso_por_vuelta = []
-    pasos = []
-    respuesta_final = None
+        # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
+        # escribir. Es la última barrera si algo se escapa.
+        self.con = duckdb.connect(str(RUTA_DB), read_only=True)
+        self.con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
+        datos_desde, datos_hasta = self.con.execute(
+            "SELECT CAST(MIN(fecha_hora) AS DATE), CAST(MAX(fecha_hora) AS DATE) FROM transacciones"
+        ).fetchone()
+        system_prompt = armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt)
+        self.config = types.GenerateContentConfig(system_instruction=system_prompt,
+                                                  tools=declarar_herramientas())
+        # Para la última vuelta: mismas herramientas declaradas (el historial
+        # tiene llamadas a ellas), pero con mode NONE el modelo no puede pedir
+        # otra y tiene que contestar con texto.
+        self.config_sin_herramientas = self.config.model_copy(update={
+            "tool_config": types.ToolConfig(function_calling_config=types.FunctionCallingConfig(
+                mode=types.FunctionCallingConfigMode.NONE))})
+        self.historial = []
+        self.uso_sesion = []  # (entrada, salida) de cada llamada de toda la conversación
 
-    if traza:
-        print(f"Modelo: {modelo}\nPregunta: {pregunta}")
+    def preguntar(self, pregunta):
+        """Contesta una pregunta dentro de la conversación. Devuelve un dict con
+        modelo, respuesta, uso por vuelta (tokens de entrada y salida), pasos
+        (cada herramienta pedida, con sus parámetros y lo que recibió el modelo)
+        y si la respuesta es parcial (se llegó a MAX_VUELTAS)."""
+        # Si el turno falla a mitad (503, timeout), el historial vuelve a como
+        # estaba: si quedara una llamada a herramienta sin su respuesta, o una
+        # pregunta sin contestar, Gemini rechazaría o malinterpretaría los
+        # turnos siguientes de la conversación.
+        largo_antes = len(self.historial)
+        try:
+            return self._turno(pregunta)
+        except BaseException:
+            del self.historial[largo_antes:]
+            raise
 
-    for vuelta in range(1, MAX_VUELTAS + 1):
-        respuesta = _llamar_modelo(cliente, modelo, historial, config, traza,
-                                   respetar_tope=respetar_tope)
+    def _turno(self, pregunta):
+        historial = self.historial
+        historial.append(types.Content(role="user", parts=[types.Part(text=pregunta)]))
+        uso_por_vuelta = []
+        pasos = []
+        respuesta_final = None
+        parcial = False
 
-        u = respuesta.usage_metadata
-        # Los tokens de "thinking" se cobran como salida.
-        salida = (u.candidates_token_count or 0) + (u.thoughts_token_count or 0)
-        uso_por_vuelta.append((u.prompt_token_count or 0, salida))
-        if traza:
-            print(f"\n--- Vuelta {vuelta}: {u.prompt_token_count} tokens de entrada, "
-                  f"{salida} de salida (de ellos {u.thoughts_token_count or 0} de thinking)")
+        if self.traza:
+            print(f"Modelo: {self.modelo}\nPregunta: {pregunta}")
 
-        candidato = respuesta.candidates[0]
-        if candidato.content is None:
-            respuesta_final = f"(El modelo no devolvió contenido: {candidato.finish_reason})"
-            break
-        # Se guarda el turno del modelo tal cual: incluye las "firmas" de su
-        # razonamiento, que Gemini necesita de vuelta para seguir el hilo.
-        historial.append(candidato.content)
+        for vuelta in range(1, MAX_VUELTAS + 1):
+            config = self.config
+            if vuelta == MAX_VUELTAS:
+                # Última vuelta: en vez de dejar que pida otra herramienta y
+                # cortar sin nada, se le pide que cierre con lo que tiene. Cuesta
+                # la misma llamada que antes se gastaba en pedir una herramienta.
+                config = self.config_sin_herramientas
+                historial[-1].parts.append(types.Part(text=AVISO_ULTIMA_VUELTA))
+                parcial = True
 
-        llamadas = respuesta.function_calls
-        if not llamadas:
-            respuesta_final = respuesta.text
-            break
+            respuesta = _llamar_modelo(self.cliente, self.modelo, historial, config, self.traza,
+                                       respetar_tope=self.respetar_tope)
 
-        partes = []
-        for llamada in llamadas:
-            args = dict(llamada.args or {})
-            if traza:
-                print(f"  El modelo pide: {llamada.name}({json.dumps(args, ensure_ascii=False)})")
-            resultado = ejecutar_herramienta(con, llamada.name, args, traza)
-            pasos.append({"vuelta": vuelta, "herramienta": llamada.name, "args": args,
-                          "resultado": resultado})
-            if traza:
-                print(f"  Recibe: {_recortar(json.dumps(resultado, ensure_ascii=False))}")
-            partes.append(types.Part(function_response=types.FunctionResponse(
-                id=llamada.id, name=llamada.name, response=resultado)))
-        # Los resultados vuelven como un turno nuevo: así el modelo los "ve".
-        historial.append(types.Content(role="user", parts=partes))
-    else:
-        respuesta_final = (f"(Se cortó después de {MAX_VUELTAS} vueltas sin llegar a una "
-                           "respuesta final.)")
+            u = respuesta.usage_metadata
+            # Los tokens de "thinking" se cobran como salida.
+            salida = (u.candidates_token_count or 0) + (u.thoughts_token_count or 0)
+            uso_por_vuelta.append((u.prompt_token_count or 0, salida))
+            if self.traza:
+                print(f"\n--- Vuelta {vuelta}: {u.prompt_token_count} tokens de entrada, "
+                      f"{salida} de salida (de ellos {u.thoughts_token_count or 0} de thinking)")
 
-    con.close()
-    return {"modelo": modelo, "respuesta": respuesta_final, "uso": uso_por_vuelta,
-            "pasos": pasos}
+            candidato = respuesta.candidates[0]
+            if candidato.content is None:
+                respuesta_final = f"(El modelo no devolvió contenido: {candidato.finish_reason})"
+                break
+            # Se guarda el turno del modelo tal cual: incluye las "firmas" de su
+            # razonamiento, que Gemini necesita de vuelta para seguir el hilo.
+            historial.append(candidato.content)
+
+            llamadas = respuesta.function_calls
+            if not llamadas:
+                respuesta_final = respuesta.text
+                break
+
+            partes = []
+            for llamada in llamadas:
+                args = dict(llamada.args or {})
+                if self.traza:
+                    print(f"  El modelo pide: {llamada.name}({json.dumps(args, ensure_ascii=False)})")
+                resultado = ejecutar_herramienta(self.con, llamada.name, args, self.traza)
+                pasos.append({"vuelta": vuelta, "herramienta": llamada.name, "args": args,
+                              "resultado": resultado})
+                if self.traza:
+                    print(f"  Recibe: {_recortar(json.dumps(resultado, ensure_ascii=False))}")
+                partes.append(types.Part(function_response=types.FunctionResponse(
+                    id=llamada.id, name=llamada.name, response=resultado)))
+            # Los resultados vuelven como un turno nuevo: así el modelo los "ve".
+            historial.append(types.Content(role="user", parts=partes))
+        else:
+            # Con mode NONE no debería llegar acá, pero si el modelo igual
+            # pidiera una herramienta, el historial queda con su resultado y se
+            # avisa en vez de devolver nada.
+            respuesta_final = (f"(Se llegó a {MAX_VUELTAS} vueltas y el modelo no cerró con una "
+                               "respuesta.)")
+
+        if parcial and respuesta_final and not respuesta_final.startswith("("):
+            respuesta_final = (f"[Respuesta parcial: se llegó al máximo de {MAX_VUELTAS} "
+                               f"vueltas]\n{respuesta_final}")
+        self.uso_sesion += uso_por_vuelta
+        return {"modelo": self.modelo, "respuesta": respuesta_final, "uso": uso_por_vuelta,
+                "pasos": pasos, "parcial": parcial}
+
+    def cerrar(self):
+        self.con.close()
+
+
+def preguntar(pregunta, traza=False, capa_en_prompt=True, respetar_tope=False):
+    """Una pregunta suelta: una sesión de un solo turno. Misma firma y mismo
+    resultado que antes del modo conversación (lo usa correr_preguntas.py)."""
+    sesion = Sesion(traza=traza, capa_en_prompt=capa_en_prompt, respetar_tope=respetar_tope)
+    try:
+        return sesion.preguntar(pregunta)
+    finally:
+        sesion.cerrar()
 
 
 def _llamar_modelo(cliente, modelo, historial, config, traza,
@@ -499,24 +659,60 @@ def _sangria(texto, espacios):
 
 def main():
     parser = argparse.ArgumentParser(description="Agente de análisis de medios de pago")
-    parser.add_argument("pregunta")
+    parser.add_argument("pregunta", nargs="?", help="pregunta suelta (sin --chat)")
+    parser.add_argument("--chat", action="store_true",
+                        help="conversación: se pueden hacer repreguntas sobre lo anterior")
     parser.add_argument("--traza", action="store_true", help="muestra cada paso del bucle")
     parser.add_argument("--listar-capa-primero", action="store_true",
                         help="sin el resumen de la capa en el prompt: el modelo empieza con listar_capa")
     a = parser.parse_args()
+    if bool(a.pregunta) == a.chat:
+        parser.error("pasá una pregunta, o --chat sin pregunta")
 
     # Solo avisa, no corta: el registro local puede no saber de llamadas
     # hechas desde otro lado, y la API es la que decide.
     load_dotenv()
     print(cuota.aviso(os.getenv("GEMINI_MODEL") or MODELO_POR_DEFECTO)[1], file=sys.stderr)
+    capa_en_prompt = not a.listar_capa_primero
+    if a.chat:
+        conversar(Sesion(traza=a.traza, capa_en_prompt=capa_en_prompt))
+        return
     try:
-        r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=not a.listar_capa_primero)
+        r = preguntar(a.pregunta, traza=a.traza, capa_en_prompt=capa_en_prompt)
     except RuntimeError as e:
         sys.exit(str(e))
     if a.traza:
         print("\n=== Respuesta ===")
     print(r["respuesta"])
     print("\n" + resumen_costo(r["modelo"], r["uso"]))
+
+
+def conversar(sesion):
+    print("Modo conversación. Línea vacía o 'salir' para terminar.")
+    try:
+        while True:
+            try:
+                pregunta = input("\n> ").strip()
+            except EOFError:  # fin de la entrada (Ctrl+Z, o stdin redirigido)
+                break
+            if pregunta.lower() in ("", "salir"):
+                break
+            try:
+                r = sesion.preguntar(pregunta)
+            except RuntimeError as e:
+                # Un 503 o un timeout cortan el turno, no la conversación: el
+                # historial ya volvió a como estaba y se puede repreguntar.
+                print(f"(No se pudo contestar: {e})")
+                continue
+            if sesion.traza:
+                print("\n=== Respuesta ===")
+            print(r["respuesta"])
+            # Turno y acumulado: el acumulado muestra cómo crece el costo,
+            # porque cada llamada reenvía toda la conversación.
+            print("\nTurno:        " + resumen_costo(r["modelo"], r["uso"]))
+            print("Conversación: " + resumen_costo(sesion.modelo, sesion.uso_sesion))
+    finally:
+        sesion.cerrar()
 
 
 if __name__ == "__main__":

@@ -134,6 +134,20 @@ CASOS = [
                                 pct(f["desvio_facturacion_vs_4_semanas"])],
     },
     {
+        # Lo que hace el drill-down del agente: filtrar un día y compararlo. El
+        # filtro de fecha no puede recortar las semanas de referencia (antes
+        # pasaba y daba vacío), así que tiene que dar la misma fila de la hoja.
+        "pregunta": 18,
+        "tipo": "la misma derivada filtrada a un día (filtro de fecha)",
+        "consulta": dict(metrica="desvio_facturacion_vs_4_semanas", periodo="semana_pasada",
+                         dimensiones=["fecha"],
+                         filtros={"moneda": "UYU", "fecha": "2026-11-18"}),
+        "columnas": ["dia", "facturacion", "promedio_4_semanas", "variacion_pct"],
+        "convertir": lambda f: [fmt(f["fecha"]), fmt(f["facturacion"]),
+                                fmt(f["facturacion_referencia"]),
+                                pct(f["desvio_facturacion_vs_4_semanas"])],
+    },
+    {
         "pregunta": 16,
         "tipo": "simples por catálogo, con categorías en 0",
         "columnas": ["codigo", "descripcion", "cantidad", "monto_uyu", "cantidad_usd"],
