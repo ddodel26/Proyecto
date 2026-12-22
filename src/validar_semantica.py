@@ -19,7 +19,7 @@ from decimal import Decimal
 import duckdb
 
 from generar_datos import FECHA_REFERENCIA, RAIZ, RUTA_DB
-from semantica import armar_consulta, cargar_capa, columnas_de_salida
+from semantica import armar_consulta, cargar_capa, columnas_de_salida, fechas_del_periodo
 
 RUTA_RESPUESTAS = RAIZ / "docs" / "respuestas_esperadas" / "respuestas.md"
 
@@ -81,8 +81,8 @@ def calcular_19(con):
             "transacciones_rechazadas", ["codigo_rechazo", "codigo_rechazo_descripcion"],
             "semana_pasada", filtros={"franja_hora": fmt(f["franja_hora"])},
             orden=[("transacciones_rechazadas", "desc")], limite=1))[0]
-        filas.append([fmt(f["franja_hora"]), fmt(f["intentos"]), pct(f["tasa_rechazo"]),
-                      pct(f["tasa_rechazo_referencia"]), codigo["codigo_rechazo"],
+        filas.append([fmt(f["franja_hora"]), fmt(f["intentos"]), pct(f["valor_periodo"]),
+                      pct(f["valor_referencia"]), codigo["codigo_rechazo"],
                       codigo["codigo_rechazo_descripcion"]])
     return filas
 
@@ -106,7 +106,7 @@ CASOS = [
         "consulta": dict(metrica="variacion_facturacion", periodo="mes_a_la_fecha",
                          filtros={"moneda": "UYU"}),
         "columnas": ["mismos_dias_mes_anterior", "mes_actual_a_la_fecha", "variacion_pct"],
-        "convertir": lambda f: [fmt(f["facturacion_referencia"]), fmt(f["facturacion"]),
+        "convertir": lambda f: [fmt(f["valor_referencia"]), fmt(f["valor_periodo"]),
                                 pct(f["variacion_facturacion"])],
     },
     {
@@ -129,8 +129,8 @@ CASOS = [
                          dimensiones=["fecha"], filtros={"moneda": "UYU"},
                          condiciones=[("desvio_facturacion_vs_4_semanas", "<", -0.30)]),
         "columnas": ["dia", "facturacion", "promedio_4_semanas", "variacion_pct"],
-        "convertir": lambda f: [fmt(f["fecha"]), fmt(f["facturacion"]),
-                                fmt(f["facturacion_referencia"]),
+        "convertir": lambda f: [fmt(f["fecha"]), fmt(f["valor_periodo"]),
+                                fmt(f["valor_referencia"]),
                                 pct(f["desvio_facturacion_vs_4_semanas"])],
     },
     {
@@ -143,8 +143,8 @@ CASOS = [
                          dimensiones=["fecha"],
                          filtros={"moneda": "UYU", "fecha": "2026-11-18"}),
         "columnas": ["dia", "facturacion", "promedio_4_semanas", "variacion_pct"],
-        "convertir": lambda f: [fmt(f["fecha"]), fmt(f["facturacion"]),
-                                fmt(f["facturacion_referencia"]),
+        "convertir": lambda f: [fmt(f["fecha"]), fmt(f["valor_periodo"]),
+                                fmt(f["valor_referencia"]),
                                 pct(f["desvio_facturacion_vs_4_semanas"])],
     },
     {
@@ -212,6 +212,39 @@ def validar_respuestas(con):
     return ok
 
 
+def validar_lectura(con):
+    """Los dos errores de lectura del 22/12 (etapa 3c), como casos fijos.
+
+    No salen de la hoja de respuestas sino de las convenciones de la capa:
+    semana pasada = lunes a domingo anterior a hoy (29/11/2026).
+    """
+    print("\n3) Fechas exactas y comparaciones sin movimiento\n")
+    casos = []
+    fechas = fechas_del_periodo(con, "variacion_facturacion", "semana_pasada")
+    casos.append(("fechas de semana_pasada y de su referencia",
+                  [fechas["periodo"]["desde"], fechas["periodo"]["hasta"],
+                   fechas["referencia"]["desde"], fechas["referencia"]["hasta"]],
+                  ["16/11/2026 (lunes)", "22/11/2026 (domingo)",
+                   "09/11/2026 (lunes)", "15/11/2026 (domingo)"]))
+    # Combustible en USD vendió la semana anterior y no la pasada: tiene que
+    # salir 0 en valor_periodo (antes salía null y el modelo lo invirtió).
+    fila = ejecutar(con, armar_consulta(
+        "variacion_facturacion", ["rubro"], "semana_pasada",
+        filtros={"moneda": "USD", "rubro": "Combustible"}))[0]
+    casos.append(("sin ventas en el período = 0, no nulo",
+                  [fmt(fila["valor_periodo"]), fmt(fila["valor_referencia"]),
+                   pct(fila["variacion_facturacion"])],
+                  ["0.00", "49.60", "-100.00"]))
+    ok = True
+    for nombre, obtenido, esperado in casos:
+        coincide = obtenido == esperado
+        ok &= coincide
+        print(f"   {'OK   ' if coincide else 'FALLA'}  {nombre}")
+        if not coincide:
+            print(f"          esperado: {esperado}\n          obtenido: {obtenido}")
+    return ok
+
+
 def main():
     # Modo lectura: la validación nunca modifica la base.
     con = duckdb.connect(str(RUTA_DB), read_only=True)
@@ -219,6 +252,7 @@ def main():
     capa = cargar_capa()
     ok = validar_metricas(con, capa)
     ok &= validar_respuestas(con)
+    ok &= validar_lectura(con)
     con.close()
     print("\nResultado:", "todo OK" if ok else "HAY FALLAS")
     sys.exit(0 if ok else 1)

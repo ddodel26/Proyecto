@@ -144,3 +144,30 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
   hipótesis. No menciona el 18/11.
 - Qué hacer ante un vacío o un error (reformular una vez, no repetir lo mismo),
   cómo filtrar un día puntual, y que una repregunta corta sigue a la anterior.
+
+## 11. Las fechas exactas van en cada resultado
+
+- **Falla:** en la conversación del 22/12, el modelo dijo "17/11 al 23/11" por
+  la semana del 16/11 al 22/11. Los números estaban bien: el error fue calcular
+  las fechas para el texto.
+- **Cambio:** `consultar_metrica` devuelve `periodo` (desde y hasta, inclusive,
+  con el día de la semana) y, en las comparaciones, `referencia` con su
+  descripción y sus fechas. Las calcula DuckDB con las mismas expresiones que
+  la consulta (`fechas_del_periodo` en `semantica.py`). El prompt pide copiarlas
+  textuales.
+- **Por qué en la herramienta y no en el prompt:** pedirle que calcule mejor
+  no garantiza nada; darle el dato sí.
+
+## 12. Comparaciones: valor_periodo y valor_referencia, con 0 si no hubo ventas
+
+- **Falla:** en USD, Combustible vino con `facturacion = null` y
+  `facturacion_referencia = 49,6`, y el modelo los puso al revés.
+- **Cambio:** en las métricas derivadas, la base sale como `valor_periodo` y
+  la referencia como `valor_referencia`. Si la base es una suma o un conteo, un
+  nulo pasa a 0 (no hubo ventas). Si es una tasa o un promedio, queda nulo,
+  porque sin datos no es 0. Las fórmulas que dividen usan `NULLIF`: DuckDB
+  devuelve `inf` al dividir por 0, y una variación sin base es nula, no
+  infinita. Efecto: `aumento_facturacion` de un rubro que no vendió en uno de
+  los períodos ahora es el monto completo, no nulo.
+- **Validación:** `validar_semantica.py` tiene una sección 3 con los dos casos
+  (fechas de la semana pasada y de su referencia, y Combustible USD = 0 contra 49,60).

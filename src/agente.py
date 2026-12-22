@@ -31,7 +31,8 @@ from google.genai import errors, types
 
 import cuota
 from generar_datos import FECHA_REFERENCIA, RUTA_DB
-from semantica import OPERADORES, armar_consulta, cargar_capa, columnas_de_salida
+from semantica import (OPERADORES, armar_consulta, cargar_capa, columnas_de_salida,
+                       fechas_del_periodo)
 
 # Flash y no Flash-Lite: el agente tiene que elegir entre varias métricas,
 # encadenar consultas y reaccionar a errores. Y no Pro: el razonamiento difícil
@@ -162,7 +163,10 @@ Cómo responder:
   no se suman porque los datos no tienen cotización para convertirlos.
 - Las tasas y variaciones vienen como proporción (0,0929): mostralas como
   porcentaje con dos decimales (9,29 %).
-- Aclará en una línea qué período y qué criterio usaste.
+- Aclará en una línea qué período y qué criterio usaste. Las fechas, copialas
+  textuales de "periodo" y "referencia" del resultado: no las calcules vos.
+- En las comparaciones, valor_periodo es el período pedido y valor_referencia
+  el de comparación. No los inviertas.
 """
 
 
@@ -226,6 +230,9 @@ def consultar_metrica(con, args, traza):
     columnas = [d[0] for d in cursor.description]
     filas = cursor.fetchmany(MAX_FILAS + 1)
     return {
+        # Las fechas exactas van con cada resultado: el modelo las calculaba
+        # mal por su cuenta. Primero, para que las lea antes que las filas.
+        **fechas_del_periodo(con, args["metrica"], args["periodo"]),
         "columnas": columnas,
         "filas": [[_a_json(v) for v in fila] for fila in filas[:MAX_FILAS]],
         # Si se cortó, el modelo tiene que saberlo para no presentar un parcial como total.
@@ -256,7 +263,11 @@ def declarar_herramientas():
         description=(
             "Calcula una métrica de la capa semántica, cortada por dimensiones, en un período, "
             "y devuelve las filas. Las tasas y variaciones vienen como proporción (0,05 = 5 %). "
-            "Las métricas de montos se abren por moneda salvo que se filtre una moneda."
+            "Las métricas de montos se abren por moneda salvo que se filtre una moneda. "
+            "El resultado trae las fechas exactas en 'periodo' (y en 'referencia' si la "
+            "métrica compara). En las métricas que comparan, valor_periodo es el período "
+            "pedido y valor_referencia contra qué se compara; en montos y cantidades, 0 = "
+            "sin movimiento."
         ),
         parameters_json_schema={
             "type": "object",

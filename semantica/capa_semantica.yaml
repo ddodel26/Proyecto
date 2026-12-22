@@ -267,7 +267,11 @@ tipos_de_metrica:
   derivada: >
     Se calcula a partir de otra métrica (metrica_base) contra una referencia
     (ver comparaciones). En la formula, {actual} es el valor del grupo y
-    {referencia} el valor contra el que se compara.
+    {referencia} el valor contra el que se compara. En el resultado salen como
+    las columnas valor_periodo (el período pedido) y valor_referencia (contra
+    qué se compara). Si la métrica base es una suma o un conteo, un grupo sin
+    movimiento en uno de los dos vale 0, no nulo (no hubo ventas). Si es una tasa
+    o un promedio, queda nulo (sin datos no es 0).
 
 comparaciones:
   periodo_anterior: >
@@ -446,11 +450,13 @@ metricas:
     descripcion: Variación relativa de la facturación contra el período anterior (ver "anterior" en cada período).
     metrica_base: facturacion
     comparacion: periodo_anterior
-    formula: ({actual} - {referencia}) / {referencia}
+    # NULLIF: sin ventas en la referencia no hay variación posible (nulo, no infinito).
+    formula: ({actual} - {referencia}) / NULLIF({referencia}, 0)
     trampas:
       - Mes a la fecha se compara contra los mismos días del mes anterior, no contra el mes completo.
       - Ayer se compara contra el mismo día de la semana anterior, no contra anteayer.
       - Es una proporción (0,0971 = 9,71%).
+      - Sin ventas en la referencia (valor_referencia = 0) la variación es nula: no hay base.
 
   aumento_facturacion:
     tipo: derivada
@@ -460,7 +466,7 @@ metricas:
     formula: '{actual} - {referencia}'
     trampas:
       - En monto, no en %, para que un rubro chico no gane por tener base baja.
-      - Si un grupo no tuvo ventas en uno de los dos períodos, el resultado es nulo.
+      - Si un grupo no tuvo ventas en uno de los dos períodos, ese valor es 0 y el aumento es el monto completo.
 
   desvio_facturacion_vs_4_semanas:
     tipo: derivada
@@ -469,7 +475,7 @@ metricas:
       día de la semana en las 4 semanas anteriores (7, 14, 21 y 28 días antes).
     metrica_base: facturacion
     comparacion: promedio_mismo_dia_4_semanas
-    formula: '{actual} / {referencia} - 1'
+    formula: '{actual} / NULLIF({referencia}, 0) - 1'
     dimensiones_obligatorias: [fecha]
     trampas:
       - Comparar contra el promedio de todos los días mezcla fines de semana con días hábiles.
@@ -482,7 +488,7 @@ metricas:
       respecto de la tasa de rechazo de todo el período. 2 = el doble.
     metrica_base: tasa_rechazo
     comparacion: total_del_periodo
-    formula: '{actual} / {referencia}'
+    formula: '{actual} / NULLIF({referencia}, 0)'
     trampas:
       - La tasa de referencia incluye al propio grupo.
       - Exigir un mínimo de intentos por grupo (ej. 50).

@@ -125,8 +125,77 @@ def columnas_de_salida(capa, metrica):
         return [metrica]
     if m["tipo"] == "ratio":
         return [m["numerador"], m["denominador"], metrica]
-    base = m["metrica_base"]
-    return columnas_de_salida(capa, base) + [f"{base}_referencia", metrica]
+    return _columnas_base_derivada(capa, m["metrica_base"]) + [VALOR_REFERENCIA, metrica]
+
+
+# En las comparaciones, el valor de la métrica base va con nombres que dicen a
+# qué período corresponde. Con "facturacion" y "facturacion_referencia" el
+# modelo llegó a invertirlas (22/12: un null en facturacion lo leyó como de la
+# semana anterior).
+VALOR_PERIODO = "valor_periodo"
+VALOR_REFERENCIA = "valor_referencia"
+
+
+def _columnas_base_derivada(capa, base):
+    """Columnas de la métrica base dentro de una derivada: la base pasa a
+    valor_periodo; numerador y denominador (si es un ratio) quedan igual."""
+    return [VALOR_PERIODO if c == base else c for c in columnas_de_salida(capa, base)]
+
+
+def _es_aditiva(capa, nombre):
+    # Solo las métricas simples de suma o conteo valen 0 cuando no hay filas.
+    # Un promedio o una tasa sin datos no es 0: queda nulo.
+    m = capa["metricas"].get(nombre)
+    return (m is not None and m["tipo"] == "simple"
+            and m["expresion"].strip().upper().startswith(("COUNT(", "SUM(")))
+
+
+def _sin_datos_a_cero(capa, base, expresion):
+    """COALESCE(expresion, 0) si la base es aditiva: ahí un nulo es "sin ventas"."""
+    return f"COALESCE({expresion}, 0)" if _es_aditiva(capa, base) else expresion
+
+
+def fechas_del_periodo(con, metrica, periodo, capa=None):
+    """Fechas exactas del período y, en las comparaciones, de la referencia.
+
+    El modelo calculaba mal las fechas por su cuenta (22/12: "17/11 al 23/11"
+    por 16/11 al 22/11). Las calcula DuckDB con las mismas expresiones que usa
+    la consulta, así que no pueden diferir. `con` tiene que tener la variable
+    hoy. Las dos puntas son inclusive (en el YAML "hasta" es abierto).
+    """
+    capa = capa or cargar_capa()
+    per = capa["periodos"][periodo]
+    resultado = {"periodo": {"nombre": periodo, **_rango_texto(con, _rango(per))}}
+    m = capa["metricas"][metrica]
+    if m["tipo"] != "derivada":
+        return resultado
+    comparacion = m["comparacion"]
+    if comparacion == "periodo_anterior" and "anterior" in per:
+        resultado["referencia"] = {"descripcion": per["anterior"]["descripcion"],
+                                   **_rango_texto(con, _rango(per["anterior"]))}
+    elif comparacion == "promedio_mismo_dia_4_semanas":
+        desde, hasta = _rango(per)
+        resultado["referencia"] = {
+            "descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 "
+                           "y 28 días antes. Estas son las puntas de todos esos días.",
+            **_rango_texto(con, (f"({desde}) - 28", f"({hasta}) - 7"))}
+    elif comparacion == "total_del_periodo":
+        resultado["referencia"] = {"descripcion": "El mismo período, sin cortar por las "
+                                                  "dimensiones pedidas.",
+                                   **resultado["periodo"]}
+        del resultado["referencia"]["nombre"]
+    return resultado
+
+
+DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _rango_texto(con, rango):
+    desde, hasta = con.execute(
+        f"SELECT CAST(({rango[0]}) AS DATE), CAST(({rango[1]}) AS DATE) - 1").fetchone()
+    def texto(d):
+        return f"{d:%d/%m/%Y} ({DIAS_SEMANA[d.weekday()]})"
+    return {"desde": texto(desde), "hasta": texto(hasta)}
 
 
 # ---------------------------------------------------------------------------
@@ -195,6 +264,10 @@ def _sql_ratio(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
             + f"\nLEFT JOIN (\n{indent(sql_num, '    ')}\n) AS n ON {_cruce('n', 'd', dims)}")
 
 
+def _alias_base(base, columna):
+    return f"a.{columna} AS {VALOR_PERIODO}" if columna == base else f"a.{columna}"
+
+
 def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
     m = capa["metricas"][nombre]
     base = m["metrica_base"]
@@ -222,7 +295,11 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         # FULL OUTER JOIN: un rubro que vendió solo en uno de los dos períodos
         # tiene que aparecer igual (con el otro valor nulo).
         select = [f"COALESCE(a.{d}, r.{d}) AS {d}" for d in dims]
-        select += [f"a.{c}" for c in cols_base] + [f"r.{base} AS {base}_referencia"]
+        # Del FULL OUTER JOIN salen nulos para el período sin ventas. En montos
+        # y cantidades eso es 0 (y así aumento_facturacion no queda nulo).
+        select += [f"{_sin_datos_a_cero(capa, base, 'a.' + c)} AS {VALOR_PERIODO}" if c == base
+                   else f"a.{c}" for c in cols_base]
+        select += [f"{_sin_datos_a_cero(capa, base, 'r.' + base)} AS {VALOR_REFERENCIA}"]
         comparado = ("SELECT " + ",\n       ".join(select)
                      + f"\nFROM (\n{indent(sql_a, '    ')}\n) AS a"
                      + f"\nFULL OUTER JOIN (\n{indent(sql_r, '    ')}\n) AS r ON {_cruce('a', 'r', dims)}")
@@ -242,8 +319,8 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         otras = [d for d in dims if d != "fecha"]
         cruce = ["date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)"]
         cruce += [f"p.{d} IS NOT DISTINCT FROM a.{d}" for d in otras]
-        select = [f"a.{d}" for d in dims] + [f"a.{c}" for c in cols_base]
-        select += [f"AVG(p.{base}) AS {base}_referencia"]
+        select = [f"a.{d}" for d in dims] + [_alias_base(base, c) for c in cols_base]
+        select += [f"AVG(p.{base}) AS {VALOR_REFERENCIA}"]
         donde = [f"a.fecha >= ({desde})", f"a.fecha < ({hasta})"]
         # a.fecha ya es un día (DATE), y mes y día de la semana se derivan de
         # él con la misma expresión de la dimensión.
@@ -261,16 +338,16 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         dims_ref = [d for d in dims if d == "moneda"]
         sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
         sql_r = _sql_metrica(capa, base, dims_ref, rango, filtros, filtros_extra, periodo)
-        select = [f"a.{d}" for d in dims] + [f"a.{c}" for c in cols_base]
-        select += [f"r.{base} AS {base}_referencia"]
+        select = [f"a.{d}" for d in dims] + [_alias_base(base, c) for c in cols_base]
+        select += [f"r.{base} AS {VALOR_REFERENCIA}"]
         comparado = ("SELECT " + ",\n       ".join(select)
                      + f"\nFROM (\n{indent(sql_a, '    ')}\n) AS a"
                      + f"\nJOIN (\n{indent(sql_r, '    ')}\n) AS r ON {_cruce('a', 'r', dims_ref)}")
     else:
         raise ValueError(f"Comparación desconocida: {comparacion}")
 
-    formula = (m["formula"].replace("{actual}", base)
-               .replace("{referencia}", f"{base}_referencia"))
+    formula = (m["formula"].replace("{actual}", VALOR_PERIODO)
+               .replace("{referencia}", VALOR_REFERENCIA))
     return f"SELECT *,\n       {formula} AS {nombre}\nFROM (\n{indent(comparado, '    ')}\n) AS c"
 
 
@@ -297,13 +374,11 @@ def _completar_vacios(capa, metrica, cuerpo, dims):
     if otras:
         partes.append(f"(SELECT DISTINCT {', '.join(otras)} FROM base)")
 
-    # Solo las métricas simples aditivas (COUNT, SUM) valen 0 cuando no hay
-    # filas. Un promedio o una tasa sin datos no es 0: queda nulo.
+    # En una derivada, valor_periodo y valor_referencia son la métrica base.
+    base = capa["metricas"][metrica].get("metrica_base")
     def valor(col):
-        m = capa["metricas"].get(col)
-        aditiva = (m is not None and m["tipo"] == "simple"
-                   and m["expresion"].strip().upper().startswith(("COUNT(", "SUM(")))
-        return f"COALESCE(b.{col}, 0) AS {col}" if aditiva else f"b.{col}"
+        origen = base if col in (VALOR_PERIODO, VALOR_REFERENCIA) else col
+        return f"COALESCE(b.{col}, 0) AS {col}" if _es_aditiva(capa, origen) else f"b.{col}"
 
     select = [f"k.{d}" for d in dims] + [valor(c) for c in columnas_de_salida(capa, metrica)]
     return (f"WITH base AS (\n{indent(cuerpo, '    ')}\n),\n"

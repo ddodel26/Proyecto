@@ -84,7 +84,8 @@ volvió a correr.
   caída no está en un rubro (todos caen entre 32 % y 88 %, ver
   `docs/respuestas_esperadas/anomalias.md`), sino en la franja de 10 a 17:59 h.
 - Volver a correr el error forzado para confirmar el arreglo de `valores_existentes`.
-- Los dos errores de lectura de la conversación (fechas del período y nulos
-  en la variación).
+- ~~Los dos errores de lectura de la conversación~~: corregidos en la
+  herramienta el 22/12 (decisiones 11 y 12). Falta confirmarlos con Gemini
+  repitiendo el turno 3 de la conversación.
 - La respuesta parcial al llegar a `MAX_VUELTAS` solo se probó con el modelo
   falso: falta verla con Gemini.
