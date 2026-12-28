@@ -1,0 +1,127 @@
+Tope de la sesión: 12; quedan 6
+
+> ¿Por qué cayó la facturación el miércoles 18/11?
+Modelo: gemini-3.6-flash
+Pregunta: ¿Por qué cayó la facturación el miércoles 18/11?
+  (Gemini respondió en 62.6 s)
+
+--- Vuelta 1: 3236 tokens de entrada, 567 de salida (de ellos 496 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "desvio_facturacion_vs_4_semanas", "periodo": "mes_a_la_fecha", "filtros": [{"valores": ["2026-11-18"], "dimension": "fecha"}]})
+  Recibe: {"error": "La métrica 'desvio_facturacion_vs_4_semanas' necesita la dimensión 'fecha'."}
+  (Error 503 después de 1.0 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Gemini respondió en 38.8 s)
+
+--- Vuelta 2: 3843 tokens de entrada, 109 de salida (de ellos 31 de thinking)
+  El modelo pide: consultar_metrica({"filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}], "periodo": "mes_a_la_fecha", "dimensiones": ["fecha"], "metrica": "desvio_facturacion_vs_4_semanas"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  SELECT t.moneda AS moneda,
+                         CAST(t.fecha_hora AS DATE) AS fecha,
+                         SUM(t.monto) AS facturacion
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'aprobada'
+                    AND t.fecha_hora >= ((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28)
+                    AND t.fecha_hora < (getvariable('hoy'))
+                  GROUP BY 1, 2
+              )
+              SELECT a.moneda,
+                     a.fecha,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+              WHERE a.fecha >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AND a.fecha < (getvariable('hoy')) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY moneda, fecha
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "04/10/2026 (domingo)", "hasta": "21/11/2026 (sábado)"}, "columnas": ["moneda", "fecha", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [["USD", "2026-11-18", 7195.18, 7805.24, -0.07816031281549307], ["UYU", "2026-11-18", 1259855.23, 2739547.47, -0.5401228692708143]], "truncado": false}
+  (Gemini respondió en 48.8 s)
+
+--- Vuelta 3: 4262 tokens de entrada, 701 de salida (de ellos 618 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["fecha", "rubro"], "periodo": "mes_a_la_fecha", "metrica": "desvio_facturacion_vs_4_semanas", "filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  SELECT t.moneda AS moneda,
+                         CAST(t.fecha_hora AS DATE) AS fecha,
+                         c.rubro AS rubro,
+                         SUM(t.monto) AS facturacion
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'aprobada'
+                    AND t.fecha_hora >= ((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28)
+                    AND t.fecha_hora < (getvariable('hoy'))
+                  GROUP BY 1, 2, 3
+              )
+              SELECT a.moneda,
+                     a.fecha,
+                     a.rubro,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+                       AND p.rubro IS NOT DISTINCT FROM a.rubro
+              WHERE a.fecha >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AND a.fecha < (getvariable('hoy')) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY moneda, fecha, rubro
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "04/10/2026 (domingo)", "hasta": "21/11/2026 (sábado)"}, "columnas": ["moneda", "fecha", "rubro", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [["USD", "2026-11-18", "Entretenimiento", 11.03, 74.0, -0.850945945945946], ["USD", "2026-11-18", "Indumentaria", 336.26, 142.27, 1.3635341252547968], ["USD", "2026-11-18", "Salud", 38.79, 69.9, -0.4450643776824035], ["USD", "2026-11-18", "Supermercados", 145.71, 227.865, -0.360542426436706], ["USD", "2026-11-18", "Tecnología", 1081.51, 1445.415, -0.25176506401275756], ["USD", "2026-11-18", "Turismo", 5581.88, 5741.24, -0.027757069901275577], ["UYU", "2026-11-18", "Combustible", 98626.35, 144504.0875, -0.31748401234670953], ["UYU", "2026-11-18", "Educación", 32119.96, 67103.9725, -0.5213404094668166], ["UYU", "2026-11-18", "Electrodomésticos", 191301.64, 405041.7125, -0.5276989157011822], ["UYU", "2026-11-18", "Entretenimiento", 25428.64, 58570.365, -0.5658446041782392], ["UYU", "2026-11-18", "Farmacias", 52925.03, 115061.5375, -0.5400284825848082], ["UYU", "2026-11-18", "Hogar y ferretería", 13360.54, 115995.085, -0.884818050695855], ["UYU", "2026-11-18", "Indumentaria", 211108.94, 347325.345, -0.3921867694394717], ["UYU", "2026-11-18", "Restaurantes", 127024.66, 193996.2, -0.3452208857699275], ["UYU", "2026-11-18", "Salud", 40790.15, 105763.4925, -0.6143267489015645], ["UYU", "2026-11-18", "Supermercados", 333219.27, 716021.2525, -0.5346237715199661], ["UYU", "2026-11-18", "Tecnología", 114180.01, 338424.6175, -0.6626131667268561], ["UYU", "2026-11-18", "Turismo", 19770.04, 131739.8025, -0.8499311550129278]], "truncado": false}
+  (Error 503 después de 1.1 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Gemini respondió en 29.4 s)
+
+--- Vuelta 4: 6244 tokens de entrada, 823 de salida (de ellos 738 de thinking)
+  El modelo pide: consultar_metrica({"filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}], "metrica": "desvio_facturacion_vs_4_semanas", "dimensiones": ["fecha", "franja_hora"], "periodo": "mes_a_la_fecha"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  SELECT t.moneda AS moneda,
+                         CAST(t.fecha_hora AS DATE) AS fecha,
+                         date_trunc('hour', t.fecha_hora) AS franja_hora,
+                         SUM(t.monto) AS facturacion
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'aprobada'
+                    AND t.fecha_hora >= ((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28)
+                    AND t.fecha_hora < (getvariable('hoy'))
+                  GROUP BY 1, 2, 3
+              )
+              SELECT a.moneda,
+                     a.fecha,
+                     a.franja_hora,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+                       AND p.franja_hora IS NOT DISTINCT FROM a.franja_hora
+              WHERE a.fecha >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AND a.fecha < (getvariable('hoy')) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY moneda, fecha, franja_hora
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "04/10/2026 (domingo)", "hasta": "21/11/2026 (sábado)"}, "columnas": ["moneda", "fecha", "franja_hora", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [], "truncado": false, "aviso": "La consulta no devolvió datos (sin filas, o solo nulos): ningún dato cumple el período, los filtros y las condiciones pedidos. No es lo mismo que un valor 0. Revisá que los valores de los filtros existan (abajo, los que hay).", "valores_existentes": {"fecha": ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]}}
+(No se pudo contestar: Tope propio de 12 intentos del día alcanzado: no se manda el pedido.)
+Intentos HTTP de esta corrida: 6; quedan 0 de 12

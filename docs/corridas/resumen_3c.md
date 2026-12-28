@@ -1,4 +1,4 @@
-# Etapa 3c: pruebas del 22/12/2026
+# Etapa 3c: pruebas del 22/12 y del 28/12/2026
 
 Conversación (`--chat`), drill-down de "por qué", errores y vacíos, y respuesta
 parcial al llegar a `MAX_VUELTAS`. Tope de la sesión: 12 intentos HTTP por modelo.
@@ -18,7 +18,7 @@ Todas OK. Script de una sola vez, no quedó en el repo.
   semanas filtrado al 18/11 da 1.259.855,23 contra 2.739.547,47 (-54,01 %),
   igual que la hoja de la P18.
 
-## Pruebas reales
+## Pruebas reales del 22/12/2026
 
 | # | Prueba | Modelo | Intentos | Resultado |
 |---|---|---|---|---|
@@ -78,14 +78,77 @@ columna por nombre y saca los repetidos. Se agregó el caso a la prueba sin
 cuota. Con la lista correcta, el modelo se habría ahorrado una llamada; no se
 volvió a correr.
 
+## Pruebas reales del 28/12/2026
+
+Con gemini-3.6-flash y tope de 12 intentos HTTP. Se usaron los 12, todos en la
+prueba 1: 7 respuestas y 5 errores 503. **Ninguna corrida llegó a una respuesta final.**
+
+| # | Prueba | Intentos | Resultado |
+|---|---|---|---|
+| 1a | "¿Por qué cayó la facturación el miércoles 18/11?" | 6 (3 con 503) | Cortada por 503 después de abrir por rubro |
+| 1b | La misma, repetida | 6 (2 con 503) | Cortada por el tope después de abrir por franja horaria |
+| 2 | Error forzado (rubro 'super') | 0 | **No se corrió** con Gemini. El arreglo se verificó sin cuota |
+| 3 | Conversación de 3 turnos | 0 | **No se corrió** |
+
+Trazas sin recortar: [intento 1](3c/por_que_18-11_gemini-3.6-flash_intento1.txt) e
+[intento 2](3c/por_que_18-11_gemini-3.6-flash_intento2.txt).
+
+Se corrieron con un lanzador temporal (no quedó en el repo) que cortaba en 12
+intentos. En 1b, además, esperaba 30 s ante un 503 y reintentaba mientras hubiera
+cuota; la traza dice "reintento en 5 s" porque ese texto lo imprime el agente.
+gemini-3.6-flash ya no es estable: dio 503 y tardó entre 29 y 101 s por respuesta.
+
+### Qué hizo el modelo
+
+El recorrido fue el que pide el prompt, hasta donde llegó:
+
+1. Pidió el desvío contra 4 semanas filtrado al 18/11, sin la dimensión `fecha`.
+   Recibió el error y lo corrigió. Pasó en las dos corridas: cuesta una llamada cada vez.
+2. Confirmó la caída: $ 1.259.855,23 contra $ 2.739.547,47 (-54,01 %).
+3. Abrió por rubro: en pesos cayeron todos, entre 32 % y 88 %.
+4. (Solo 1b) Abrió por `franja_hora`, el corte correcto, y recibió 0 filas.
+
+No llegó a mirar intentos ni rechazos, ni a escribir una conclusión: no se puede
+evaluar la respuesta.
+
+### Problema encontrado: el desvío por franja horaria siempre da vacío
+
+`franja_hora` es una hora de un día concreto (2026-11-18 10:00). El desvío
+contra 4 semanas une cada grupo con el mismo grupo de 7, 14, 21 y 28 días antes,
+y esa hora nunca coincide con la de otra fecha. Verificado sin cuota: da 0 filas
+también para todo el mes. Con `variacion_facturacion` pasa algo parecido: devuelve
+filas, pero la hora de una semana no puede coincidir con la de la otra.
+
+El aviso además confunde: sugiere revisar los valores del filtro, cuando el 18/11
+existe. **No se corrigió**: queda para decidir (ver Pendiente).
+
+El hallazgo se puede alcanzar igual consultando `intentos` por `franja_hora` en
+cada día. Referencia calculada con SQL directo:
+
+| Franja | Intentos 18/11 | Intentos, promedio 4 miércoles | Rechazados 18/11 | Rechazados, promedio |
+|---|---|---|---|---|
+| 0 a 9:59 | 117 | 113,75 | 7 | 10,5 |
+| **10 a 17:59** | **37** | **501,5** | 2 | 35,5 |
+| 18 a 23:59 | 352 | 326,25 | 25 | 23,5 |
+
+Faltaron intentos; no subieron los rechazos.
+
+### Arreglo de `valores_existentes`: verificado sin cuota
+
+La misma consulta (facturación, mes pasado, rubro 'super') ahora devuelve los 12
+rubros, incluido Supermercados, y no monedas. Falta ver cómo lo usa Gemini.
+`validar_semantica.py`: todo OK.
+
 ## Pendiente
 
-- La prueba de drill-down del 18/11, con cuota nueva. Resultado esperado: la
-  caída no está en un rubro (todos caen entre 32 % y 88 %, ver
-  `docs/respuestas_esperadas/anomalias.md`), sino en la franja de 10 a 17:59 h.
-- Volver a correr el error forzado para confirmar el arreglo de `valores_existentes`.
-- ~~Los dos errores de lectura de la conversación~~: corregidos en la
-  herramienta el 22/12 (decisiones 11 y 12). Falta confirmarlos con Gemini
-  repitiendo el turno 3 de la conversación.
+- **Decidir cómo comparar por hora.** Opción recomendada: agregar una dimensión
+  `hora_del_dia` (0 a 23), que sí coincide entre fechas, y rechazar con un error
+  claro `franja_hora` en las comparaciones contra otras fechas.
+- Drill-down del 18/11 hasta la respuesta final, conviene que después de lo
+  anterior. Resultado esperado: la caída no está en un rubro, sino en la franja
+  de 10 a 17:59 h, por falta de intentos y no por rechazos.
+- Error forzado con Gemini, para ver si la lista correcta ahorra una llamada.
+- Conversación de 3 turnos con Gemini, para confirmar las fechas y los nulos
+  (corregidos en la herramienta el 22/12, decisiones 11 y 12).
 - La respuesta parcial al llegar a `MAX_VUELTAS` solo se probó con el modelo
   falso: falta verla con Gemini.
