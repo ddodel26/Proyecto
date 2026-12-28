@@ -350,6 +350,28 @@ def validar_sin_ventas(con):
                           {"moneda": "USD", "fecha": "2026-11-18", "hora_del_dia": [14, 15]})
     casos.append(("un filtro de horas no agrega las demás",
                   [f["hora_del_dia"] for f in filtradas], [14, 15]))
+
+    # Lo mismo en métricas simples y ratios, que es lo que se consulta para
+    # separar falta de compras de rechazos. El 18/11 a las 4 no hubo intentos.
+    def base(metrica, dims, **filtros):
+        return ejecutar(con, armar_consulta(metrica, dims, "mes_a_la_fecha", filtros=filtros))
+
+    filas = base("intentos", ["hora_del_dia"], fecha="2026-11-18")
+    casos.append(("simple: intentos del 18/11 por hora, 24 horas, 506 en total y 0 a las 4",
+                  [[f["hora_del_dia"] for f in filas], sum(f["intentos"] for f in filas),
+                   filas[4]["intentos"]], [list(range(24)), 506, 0]))
+    fila = base("tasa_rechazo", ["hora_del_dia"], fecha="2026-11-18")[4]
+    casos.append(("ratio: sin intentos a las 4, conteos en 0 y tasa nula",
+                  [fila["transacciones_rechazadas"], fila["intentos"], fila["tasa_rechazo"]],
+                  [0, 0, None]))
+    # Todo lo filtrado está vacío, pero Salud en USD existe en el período.
+    casos.append(("simple: un día filtrado sin ventas da 0 (Salud en USD, 25/11)",
+                  [fmt(f["facturacion"]) for f in base(
+                      "facturacion", ["fecha"], moneda="USD", rubro="Salud", fecha="2026-11-25")],
+                  ["0.00"]))
+    casos.append(("simple y ratio: un rubro inexistente sigue dando vacío",
+                  [base(m, [d], rubro="super") for m in ("intentos", "tasa_rechazo")
+                   for d in ("fecha", "hora_del_dia")], [[], [], [], []]))
     return informar(casos)
 
 

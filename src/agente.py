@@ -274,7 +274,8 @@ def declarar_herramientas():
             "El resultado trae las fechas exactas en 'periodo' (y en 'referencia' si la "
             "métrica compara). En las métricas que comparan, valor_periodo es el período "
             "pedido y valor_referencia contra qué se compara; en montos y cantidades, 0 = "
-            "sin movimiento."
+            "sin movimiento. Si se corta por fecha u hora, salen también las que no tuvieron "
+            "movimiento: 0 en montos y cantidades, nulo en tasas y promedios."
         ),
         parameters_json_schema={
             "type": "object",
@@ -383,7 +384,10 @@ def explicar_vacio(con, args):
                      if o["dimension"] != d and o["valores"]}
             # Sin LIMIT en el SQL: con la columna moneda cada valor puede venir
             # dos veces, así que se cortan después de sacar repetidos.
-            sql = armar_consulta(simple, dimensiones=[d], periodo=args["periodo"], filtros=otros)
+            # > 0: cortando por fecha u hora, la capa también devuelve las que no
+            # tuvieron movimiento, y esas no son valores con datos.
+            sql = armar_consulta(simple, dimensiones=[d], periodo=args["periodo"], filtros=otros,
+                                 condiciones=[(simple, ">", 0)])
             cursor = con.execute(sql)
             # Por nombre y no por posición: en métricas de montos la capa
             # agrega la columna moneda adelante (el 22/12 se listaban monedas

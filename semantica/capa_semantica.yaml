@@ -50,6 +50,11 @@ convenciones:
   tasas_en_proporcion: >
     Las métricas de tipo ratio y las variaciones se devuelven como proporción
     (0,0929 = 9,29%). Multiplicar por 100 es tarea de la presentación.
+  sin_movimiento: >
+    Si una métrica se corta por una dimensión de tiempo (fecha, hora_del_dia...),
+    salen todos los días u horas del período, también los que no tuvieron
+    movimiento: un corte total se tiene que ver. Las sumas y los conteos valen 0;
+    las tasas y los promedios quedan nulos (sin datos no es 0).
   rankings: >
     Se ordenan de mayor a menor. Si hay empate, gana el menor valor de las
     dimensiones (por ejemplo, el menor comercio_id).
@@ -286,9 +291,7 @@ tipos_de_metrica:
     las columnas valor_periodo (el período pedido) y valor_referencia (contra
     qué se compara). Si la métrica base es una suma o un conteo, un grupo sin
     movimiento en uno de los dos vale 0, no nulo (no hubo ventas). Si es una tasa
-    o un promedio, queda nulo (sin datos no es 0). Si se corta por una dimensión
-    de tiempo (fecha, hora_del_dia...), salen todos los días u horas del período,
-    también los que no tuvieron movimiento: un corte total se tiene que ver.
+    o un promedio, queda nulo (sin datos no es 0).
 
 # contra_otras_fechas: true   la referencia está en otras fechas, así que no se
 #   aceptan dimensiones ni filtros con incluye_fecha, salvo los que la

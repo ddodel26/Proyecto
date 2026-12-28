@@ -214,7 +214,25 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
 - **Costo:** más filas (el 18/11 por hora pasa de 34 a 48) y más -100 % en grupos
   chicos, donde no vender en una hora es normal. Por eso el YAML pide mirar el
   monto y no solo el porcentaje.
-- **Límite que sigue:** es solo para las derivadas. En una métrica simple
-  (`intentos` por `hora_del_dia`), una hora sin filas todavía no aparece.
 - **Validación:** sección 5 de `validar_semantica.py`. Además se probó una vez,
   en una copia en memoria, un corte total de 10 a 17:59: las 8 horas salen en 0.
+
+## 15. La misma grilla en métricas simples y ratios
+
+- **Motivo:** el prompt pide mirar `intentos` y la tasa de rechazo para separar
+  falta de compras de rechazos. Si la hora sin intentos no aparece, esa
+  comprobación falla justo en un corte total.
+- **Cambio:** `armar_consulta` aplica `_con_grilla` también a simples y ratios.
+  Sumas y conteos en 0; tasas y promedios, nulos.
+- **Los grupos se buscan sin los filtros de tiempo:** "el 18/11 por hora" da 24
+  ceros aunque ese día no tenga ninguna fila. Un rubro inexistente no tiene datos
+  en todo el período, así que sigue dando el aviso de vacío.
+- **`valores_existentes` lista solo valores con movimiento:** se arma con una
+  métrica simple, y con la grilla habría listado días sin datos.
+- **Contracargos:** los días no maduros no entran en la grilla. Están excluidos
+  de la métrica, no son días sin ventas.
+- **Límite:** la grilla necesita un corte de tiempo. Un total sin cortes sobre un
+  día sin ventas (ej. `facturacion` filtrada a esa fecha) sigue dando el aviso.
+- **Validación:** cuatro casos más en la sección 5. Además se compararon una vez
+  880 consultas contra la versión anterior: ninguna fila cambió y las agregadas
+  están todas en 0 o nulo.
