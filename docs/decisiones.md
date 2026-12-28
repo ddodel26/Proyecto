@@ -194,8 +194,27 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
 - **Prompt:** el resumen de la capa agrega una línea, armada desde la marca, con
   las dimensiones que incluyen fecha. Sin ella el modelo solo lo sabría por el
   error, que cuesta una llamada.
-- **Límite que sigue:** en el desvío, un grupo sin ventas ese día no aparece (no
-  sale con 0), y el promedio usa solo los días con ventas. En dólares por hora
-  se nota: el 18/11 hay 11 horas con dato, contra 23 en pesos.
 - **Validación:** sección 4 de `validar_semantica.py`, con valores calculados
   aparte con SQL directo.
+
+## 14. Horas y días sin ventas aparecen con 0 en las métricas derivadas
+
+- **Falla:** un `GROUP BY` no devuelve grupos sin filas. En un corte total de
+  varias horas, esas horas desaparecían: la caída más grave era la que no se veía.
+- **Cambio:** si una métrica derivada se corta por una dimensión de tiempo,
+  `_con_grilla` (`semantica.py`) genera todas las horas reloj del período y
+  completa las que faltan. Las sumas y conteos quedan en 0; las tasas, nulas. Vale
+  para cualquier dimensión de tiempo, porque usa la expresión que tiene en el YAML.
+- **La referencia también cuenta los ceros:** el promedio de 4 semanas se divide
+  siempre entre 4. Antes ignoraba los días sin ventas y quedaba inflado: USD el
+  18/11 a las 11 h pasó de US$ 488,57 a US$ 244,28. No cambian los totales por
+  día ni la P18; sí los cortes finos (rubro u hora) con días sin ventas.
+- **Un filtro sin ningún dato sigue dando vacío:** los grupos salen de los datos,
+  así que un rubro mal escrito no se convierte en ceros que parecen reales.
+- **Costo:** más filas (el 18/11 por hora pasa de 34 a 48) y más -100 % en grupos
+  chicos, donde no vender en una hora es normal. Por eso el YAML pide mirar el
+  monto y no solo el porcentaje.
+- **Límite que sigue:** es solo para las derivadas. En una métrica simple
+  (`intentos` por `hora_del_dia`), una hora sin filas todavía no aparece.
+- **Validación:** sección 5 de `validar_semantica.py`. Además se probó una vez,
+  en una copia en memoria, un corte total de 10 a 17:59: las 8 horas salen en 0.

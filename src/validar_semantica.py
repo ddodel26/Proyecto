@@ -235,14 +235,7 @@ def validar_lectura(con):
                   [fmt(fila["valor_periodo"]), fmt(fila["valor_referencia"]),
                    pct(fila["variacion_facturacion"])],
                   ["0.00", "49.60", "-100.00"]))
-    ok = True
-    for nombre, obtenido, esperado in casos:
-        coincide = obtenido == esperado
-        ok &= coincide
-        print(f"   {'OK   ' if coincide else 'FALLA'}  {nombre}")
-        if not coincide:
-            print(f"          esperado: {esperado}\n          obtenido: {obtenido}")
-    return ok
+    return informar(casos)
 
 
 def validar_por_hora(con, capa):
@@ -316,6 +309,51 @@ def validar_por_hora(con, capa):
             casos.append((f"{metrica}, como {uso} rechaza: {', '.join(esperado) or 'ninguna'}",
                           obtenido, esperado))
 
+    return informar(casos)
+
+
+def validar_sin_ventas(con):
+    """Horas y días sin ventas en dólares: tienen que salir con 0, no desaparecer.
+
+    Valores esperados calculados con SQL directo sobre transacciones.
+    """
+    print("\n5) Horas y días sin ventas aparecen con 0\n")
+    desvio = "desvio_facturacion_vs_4_semanas"
+
+    def consultar(dims, filtros):
+        return ejecutar(con, armar_consulta(desvio, dims, "mes_a_la_fecha", filtros=filtros))
+
+    def valores(f):
+        return [fmt(f["valor_periodo"]), fmt(f["valor_referencia"]), pct(f[desvio])]
+
+    casos = []
+    horas = consultar(["fecha", "hora_del_dia"], {"moneda": "USD", "fecha": "2026-11-18"})
+    casos.append(("USD el 18/11: salen las 24 horas, una vez cada una",
+                  [f["hora_del_dia"] for f in horas], list(range(24))))
+    por_hora = {f["hora_del_dia"]: f for f in horas}
+    casos.append(("USD el 18/11 a las 14: 0 contra (0 + 0 + 135,36 + 9.108,23) / 4",
+                  valores(por_hora[14]), ["0.00", "2310.90", "-100.00"]))
+    # La referencia también usa los ceros: antes daba 488,57, el promedio de
+    # los dos únicos miércoles con ventas a esa hora.
+    casos.append(("USD el 18/11 a las 11: la referencia cuenta los miércoles en 0",
+                  valores(por_hora[11])[:2], ["490.95", "244.28"]))
+    casos.append(("hora sin ventas nunca (las 4): 0 contra 0, desvío nulo",
+                  [fmt(por_hora[4]["valor_periodo"]), fmt(por_hora[4]["valor_referencia"]),
+                   por_hora[4][desvio]], ["0.00", "0.00", None]))
+    dia = consultar(["fecha"], {"moneda": "USD", "rubro": "Salud", "fecha": "2026-11-25"})
+    casos.append(("un día sin ventas (Salud en USD, 25/11): 0 contra 27,17",
+                  [valores(f) for f in dia], [["0.00", "27.17", "-100.00"]]))
+    # La grilla no puede tapar un filtro mal escrito ni agregar horas excluidas.
+    casos.append(("un rubro inexistente sigue dando vacío, no ceros",
+                  consultar(["fecha", "hora_del_dia"], {"moneda": "USD", "rubro": "super"}), []))
+    filtradas = consultar(["fecha", "hora_del_dia"],
+                          {"moneda": "USD", "fecha": "2026-11-18", "hora_del_dia": [14, 15]})
+    casos.append(("un filtro de horas no agrega las demás",
+                  [f["hora_del_dia"] for f in filtradas], [14, 15]))
+    return informar(casos)
+
+
+def informar(casos):
     ok = True
     for nombre, obtenido, esperado in casos:
         coincide = obtenido == esperado
@@ -335,6 +373,7 @@ def main():
     ok &= validar_respuestas(con)
     ok &= validar_lectura(con)
     ok &= validar_por_hora(con, capa)
+    ok &= validar_sin_ventas(con)
     con.close()
     print("\nResultado:", "todo OK" if ok else "HAY FALLAS")
     sys.exit(0 if ok else 1)

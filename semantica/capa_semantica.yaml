@@ -286,7 +286,9 @@ tipos_de_metrica:
     las columnas valor_periodo (el período pedido) y valor_referencia (contra
     qué se compara). Si la métrica base es una suma o un conteo, un grupo sin
     movimiento en uno de los dos vale 0, no nulo (no hubo ventas). Si es una tasa
-    o un promedio, queda nulo (sin datos no es 0).
+    o un promedio, queda nulo (sin datos no es 0). Si se corta por una dimensión
+    de tiempo (fecha, hora_del_dia...), salen todos los días u horas del período,
+    también los que no tuvieron movimiento: un corte total se tiene que ver.
 
 # contra_otras_fechas: true   la referencia está en otras fechas, así que no se
 #   aceptan dimensiones ni filtros con incluye_fecha, salvo los que la
@@ -508,8 +510,9 @@ metricas:
     dimensiones_obligatorias: [fecha]
     trampas:
       - Comparar contra el promedio de todos los días mezcla fines de semana con días hábiles.
-      - Si alguno de esos 4 días no tuvo ventas, el promedio es sobre los días que sí tuvieron.
-      - Un grupo sin ninguna venta en el día comparado no aparece (no sale con 0). Importa en cortes finos, como hora_del_dia.
+      - Si alguno de esos 4 días no tuvo ventas, cuenta como 0 en el promedio (se divide siempre entre 4).
+      - Un día u hora sin ventas sale con valor_periodo = 0 (-100%). Con referencia chica es normal y no una anomalía; mirar el monto, no solo el %.
+      - Sin ventas tampoco en la referencia, el desvío es nulo.
 
   tasa_rechazo_vs_total_periodo:
     tipo: derivada

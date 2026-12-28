@@ -277,9 +277,11 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         def_periodo = capa["periodos"][periodo]
         if "anterior" not in def_periodo:
             raise ValueError(f"El período '{periodo}' no tiene período anterior definido.")
+        rango_r = _rango(def_periodo["anterior"])
         sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
-        sql_r = _sql_metrica(capa, base, dims, _rango(def_periodo["anterior"]), filtros,
-                             filtros_extra, periodo)
+        sql_r = _sql_metrica(capa, base, dims, rango_r, filtros, filtros_extra, periodo)
+        sql_a = _con_grilla(capa, base, sql_a, dims, rango, filtros)
+        sql_r = _con_grilla(capa, base, sql_r, dims, rango_r, filtros)
         # FULL OUTER JOIN: un rubro que vendió solo en uno de los dos períodos
         # tiene que aparecer igual (con el otro valor nulo).
         select = [f"COALESCE(a.{d}, r.{d}) AS {d}" for d in dims]
@@ -303,8 +305,12 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         # Los demás (rubro, hora_del_dia, dia_semana...) valen igual en las dos puntas.
         con_fecha = {d: v for d, v in filtros.items() if _incluye_fecha(capa, d)}
         filtros_serie = {d: v for d, v in filtros.items() if d not in con_fecha}
-        sql_serie = _sql_metrica(capa, base, dims, (f"({desde}) - 28", hasta), filtros_serie,
+        rango_serie = (f"({desde}) - 28", hasta)
+        sql_serie = _sql_metrica(capa, base, dims, rango_serie, filtros_serie,
                                  filtros_extra, periodo)
+        # La grilla cubre también las 4 semanas de referencia: un día sin ventas
+        # tiene que valer 0 en el promedio, igual que cuando es el día comparado.
+        sql_serie = _con_grilla(capa, base, sql_serie, dims, rango_serie, filtros_serie)
         otras = [d for d in dims if d != "fecha"]
         cruce = ["date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)"]
         cruce += [f"p.{d} IS NOT DISTINCT FROM a.{d}" for d in otras]
@@ -326,6 +332,7 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         # la referencia también, para no comparar contra un total mezclado.
         dims_ref = [d for d in dims if d == "moneda"]
         sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
+        sql_a = _con_grilla(capa, base, sql_a, dims, rango, filtros)
         sql_r = _sql_metrica(capa, base, dims_ref, rango, filtros, filtros_extra, periodo)
         select = [f"a.{d}" for d in dims] + [_alias_base(base, c) for c in cols_base]
         select += [f"r.{base} AS {VALOR_REFERENCIA}"]
@@ -343,6 +350,46 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
 # ---------------------------------------------------------------------------
 # Auxiliares
 # ---------------------------------------------------------------------------
+def _con_grilla(capa, base, sql, dims, rango, filtros):
+    """Agrega los días u horas sin movimiento, que en un GROUP BY no aparecen.
+
+    Sin esto, un corte total de varias horas (la caída más grave) no se ve:
+    esas horas no tienen filas. La grilla son todas las horas reloj del rango,
+    y cada dimensión de tiempo se calcula sobre ellas con su misma expresión
+    del YAML: sirve para cualquiera y no puede dar un valor distinto al de los
+    datos. Los filtros de tiempo también se aplican, para no agregar ceros en
+    horas o días que se dejaron afuera a propósito.
+    """
+    def en_grilla(d):
+        return capa["dimensiones"][d]["sql"].replace("{fecha}", "h.instante")
+
+    de_tiempo = [d for d in dims if "{fecha}" in capa["dimensiones"][d]["sql"]]
+    if not de_tiempo:
+        return sql
+    otras = [d for d in dims if d not in de_tiempo]
+    desde, hasta = rango
+    donde = [_condicion(en_grilla(d), v) for d, v in filtros.items()
+             if "{fecha}" in capa["dimensiones"][d]["sql"]]
+    tiempos = ("SELECT DISTINCT " + ", ".join(f"{en_grilla(d)} AS {d}" for d in de_tiempo)
+               + f"\nFROM (SELECT unnest(range(CAST(({desde}) AS TIMESTAMP), "
+                 f"CAST(({hasta}) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h"
+               + ("\nWHERE " + " AND ".join(donde) if donde else ""))
+    # Los grupos (moneda, rubro...) salen de los datos. Sin otras dimensiones
+    # queda una constante, y no se omite: si no hay ningún dato (ej. un rubro
+    # mal escrito) la grilla tiene que dar vacío y no ceros que parecen reales.
+    grupos = f"SELECT DISTINCT {', '.join(otras) or '1 AS hay_datos'} FROM datos"
+    valores = [f"COALESCE(d.{c}, 0) AS {c}" if _es_aditiva(capa, c) else f"d.{c}"
+               for c in columnas_de_salida(capa, base)]
+    select = [f"t.{d}" if d in de_tiempo else f"g.{d}" for d in dims] + valores
+    cruce = [f"d.{d} IS NOT DISTINCT FROM {'t' if d in de_tiempo else 'g'}.{d}" for d in dims]
+    return (f"WITH datos AS (\n{indent(sql, '    ')}\n),\n"
+            f"tiempos AS (\n{indent(tiempos, '    ')}\n),\n"
+            f"grupos AS ({grupos})\n"
+            "SELECT " + ",\n       ".join(select)
+            + "\nFROM tiempos t\nCROSS JOIN grupos g\nLEFT JOIN datos d ON "
+            + " AND ".join(cruce))
+
+
 def _completar_vacios(capa, metrica, cuerpo, dims):
     """Agrega las categorías de catálogo que no tuvieron movimiento.
 
