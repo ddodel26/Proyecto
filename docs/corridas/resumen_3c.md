@@ -120,7 +120,8 @@ también para todo el mes. Con `variacion_facturacion` pasa algo parecido: devue
 filas, pero la hora de una semana no puede coincidir con la de la otra.
 
 El aviso además confunde: sugiere revisar los valores del filtro, cuando el 18/11
-existe. **No se corrigió**: queda para decidir (ver Pendiente).
+existe. No se corrigió durante las pruebas; se resolvió después, sin cuota
+(decisión 13).
 
 El hallazgo se puede alcanzar igual consultando `intentos` por `franja_hora` en
 cada día. Referencia calculada con SQL directo:
@@ -141,12 +142,12 @@ rubros, incluido Supermercados, y no monedas. Falta ver cómo lo usa Gemini.
 
 ## Pendiente
 
-- **Decidir cómo comparar por hora.** Opción recomendada: agregar una dimensión
-  `hora_del_dia` (0 a 23), que sí coincide entre fechas, y rechazar con un error
-  claro `franja_hora` en las comparaciones contra otras fechas.
-- Drill-down del 18/11 hasta la respuesta final, conviene que después de lo
-  anterior. Resultado esperado: la caída no está en un rubro, sino en la franja
-  de 10 a 17:59 h, por falta de intentos y no por rechazos.
+- ~~Decidir cómo comparar por hora~~: resuelto el 28/12 con `hora_del_dia` y un
+  error para las dimensiones con fecha (decisión 13). La capa ya reproduce el
+  resultado esperado (`validar_semantica.py`, sección 4). Falta verlo con Gemini.
+- Drill-down del 18/11 hasta la respuesta final. Resultado esperado: la caída no
+  está en un rubro, sino en la franja de 10 a 17:59 h, por falta de intentos (37
+  contra 501,5) y no por rechazos (5,41 % contra 7,08 %).
 - Error forzado con Gemini, para ver si la lista correcta ahorra una llamada.
 - Conversación de 3 turnos con Gemini, para confirmar las fechas y los nulos
   (corregidos en la herramienta el 22/12, decisiones 11 y 12).

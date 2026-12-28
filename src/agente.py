@@ -178,6 +178,13 @@ def resumen_capa_compacto():
         lineas.append(f"- {nombre} [{m['tipo']}]: {m['descripcion'].strip()} → "
                       f"{', '.join(columnas_de_salida(capa, nombre))}")
     lineas.append("Dimensiones: " + ", ".join(capa["dimensiones"]))
+    # Acá van solo los nombres, y "franja_hora" no dice que trae la fecha. Sin
+    # esta línea el modelo lo descubriría con un error, que cuesta una llamada.
+    con_fecha = [d + (f" (sin fecha: {v['equivalente_sin_fecha']})"
+                      if "equivalente_sin_fecha" in v else "")
+                 for d, v in capa["dimensiones"].items() if v.get("incluye_fecha")]
+    lineas.append("Incluyen una fecha concreta, y no sirven para comparar contra otras fechas "
+                  "(salvo fecha en desvio_facturacion_vs_4_semanas): " + ", ".join(con_fecha))
     lineas.append("Períodos:")
     for nombre, per in capa["periodos"].items():
         anterior = f" (anterior: {per['anterior']['descripcion']})" if "anterior" in per else ""

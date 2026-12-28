@@ -115,7 +115,7 @@ modelos:
       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
     columna_fecha: t.fecha_hora
-    dimensiones: [fecha, mes, dia_semana, franja_hora, moneda, rubro, comercio_id,
+    dimensiones: [fecha, mes, dia_semana, franja_hora, hora_del_dia, moneda, rubro, comercio_id,
                   comercio_nombre, codigo_rechazo, codigo_rechazo_descripcion, cuotas]
   contracargos_por_recepcion:
     descripcion: Contracargos fechados por el día en que se RECIBIERON. Para conteos operativos.
@@ -141,20 +141,35 @@ modelos:
 # ---------------------------------------------------------------------------
 # Dimensiones. {fecha} se reemplaza por la columna_fecha del modelo: "fecha" de
 # un contracargo recibido es la de recepción, y la de una compra es la de compra.
+#
+# incluye_fecha: true   el valor contiene una fecha concreta (18/11, noviembre,
+#   18/11 a las 10:00), así que no se repite en otro período: en una comparación
+#   contra otras fechas, ese grupo no encuentra su par. src/semantica.py lo
+#   rechaza con un error (ver comparaciones). Toda dimensión nueva que contenga
+#   una fecha tiene que llevar esta marca.
+# equivalente_sin_fecha   la dimensión que sí se repite, para sugerirla en el error.
 # ---------------------------------------------------------------------------
 dimensiones:
   fecha:
     descripcion: Día calendario (según la fecha del modelo).
     sql: CAST({fecha} AS DATE)
+    incluye_fecha: true
+    equivalente_sin_fecha: dia_semana
   mes:
     descripcion: Primer día del mes calendario.
     sql: CAST(date_trunc('month', {fecha}) AS DATE)
+    incluye_fecha: true
   dia_semana:
     descripcion: Nombre del día de la semana, en inglés (Monday, Tuesday...).
     sql: dayname({fecha})
   franja_hora:
     descripcion: Hora reloj de un día concreto (ej. 2026-11-20 20:00 = de 20:00 a 20:59 de ese día), no "todas las 20 h".
     sql: date_trunc('hour', {fecha})
+    incluye_fecha: true
+    equivalente_sin_fecha: hora_del_dia
+  hora_del_dia:
+    descripcion: Hora del día, de 0 a 23, sin la fecha (10 = de 10:00 a 10:59 de cualquier día). Sirve para comparar una hora entre fechas distintas.
+    sql: hour({fecha})
   moneda:
     descripcion: Moneda de la transacción (en contracargos, la de la compra original).
     sql: t.moneda
@@ -273,20 +288,34 @@ tipos_de_metrica:
     movimiento en uno de los dos vale 0, no nulo (no hubo ventas). Si es una tasa
     o un promedio, queda nulo (sin datos no es 0).
 
+# contra_otras_fechas: true   la referencia está en otras fechas, así que no se
+#   aceptan dimensiones ni filtros con incluye_fecha, salvo los que la
+#   comparación sabe alinear: dimensiones_alineadas y filtros_alineados.
 comparaciones:
-  periodo_anterior: >
-    La referencia es la misma métrica, con las mismas dimensiones, en el período
-    "anterior" definido en cada período (ayer contra el mismo día de la semana
-    anterior, mes pasado contra el mes previo, etc.).
-  promedio_mismo_dia_4_semanas: >
-    La referencia es el promedio de la misma métrica en el mismo día de la semana
-    de las 4 semanas anteriores (7, 14, 21 y 28 días antes). Exige la dimensión fecha.
-  total_del_periodo: >
-    No compara dos períodos sino una parte contra el todo: la referencia es la
-    misma métrica en el MISMO período pero sin cortar por las dimensiones pedidas
-    (por ejemplo, la tasa de rechazo de cada franja horaria contra la de toda la
-    semana). La referencia incluye al propio grupo. Si la consulta se abre por
-    moneda, la referencia también se abre por moneda.
+  periodo_anterior:
+    descripcion: >
+      La referencia es la misma métrica, con las mismas dimensiones, en el período
+      "anterior" definido en cada período (ayer contra el mismo día de la semana
+      anterior, mes pasado contra el mes previo, etc.).
+    contra_otras_fechas: true
+  promedio_mismo_dia_4_semanas:
+    descripcion: >
+      La referencia es el promedio de la misma métrica en el mismo día de la semana
+      de las 4 semanas anteriores (7, 14, 21 y 28 días antes). Exige la dimensión fecha.
+    contra_otras_fechas: true
+    # fecha se cruza restando días, no por igualdad: por eso acá sí funciona.
+    dimensiones_alineadas: [fecha]
+    # Se aplican sobre el día ya comparado, sin recortar la referencia. mes sirve
+    # como filtro pero no como corte: dejaría afuera los días del mes anterior.
+    filtros_alineados: [fecha, mes]
+  total_del_periodo:
+    descripcion: >
+      No compara dos períodos sino una parte contra el todo: la referencia es la
+      misma métrica en el MISMO período pero sin cortar por las dimensiones pedidas
+      (por ejemplo, la tasa de rechazo de cada franja horaria contra la de toda la
+      semana). La referencia incluye al propio grupo. Si la consulta se abre por
+      moneda, la referencia también se abre por moneda.
+    contra_otras_fechas: false
 
 # ---------------------------------------------------------------------------
 # Métricas
@@ -480,6 +509,7 @@ metricas:
     trampas:
       - Comparar contra el promedio de todos los días mezcla fines de semana con días hábiles.
       - Si alguno de esos 4 días no tuvo ventas, el promedio es sobre los días que sí tuvieron.
+      - Un grupo sin ninguna venta en el día comparado no aparece (no sale con 0). Importa en cortes finos, como hora_del_dia.
 
   tasa_rechazo_vs_total_periodo:
     tipo: derivada

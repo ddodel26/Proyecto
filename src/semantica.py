@@ -27,10 +27,6 @@ RUTA_CAPA = Path(__file__).resolve().parent.parent / "semantica" / "capa_semanti
 # meter SQL arbitrario por el operador.
 OPERADORES = {">", ">=", "<", "<=", "=", "<>"}
 
-# Dimensiones que recortan el calendario. En una comparación entre fechas
-# (contra el período anterior o contra semanas anteriores) no se pueden aplicar
-# igual a lo actual y a la referencia: la referencia está en OTRAS fechas.
-FILTROS_DE_CALENDARIO = {"fecha", "mes", "dia_semana"}
 
 @lru_cache
 def cargar_capa(ruta=RUTA_CAPA):
@@ -73,6 +69,9 @@ def armar_consulta(metrica, dimensiones=(), periodo="mes_pasado", filtros=None,
         dims.insert(0, "moneda")
 
     def_metrica = capa["metricas"][metrica]
+    # Antes que las obligatorias: si no, quien pide solo franja_hora arregla un
+    # error (falta fecha) y recién ahí se entera de este.
+    _validar_dimensiones_con_fecha(capa, metrica, dims, filtros)
     for d in def_metrica.get("dimensiones_obligatorias", []):
         if d not in dims:
             raise ValueError(f"La métrica '{metrica}' necesita la dimensión '{d}'.")
@@ -278,17 +277,6 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         def_periodo = capa["periodos"][periodo]
         if "anterior" not in def_periodo:
             raise ValueError(f"El período '{periodo}' no tiene período anterior definido.")
-        # Acá no hay un arreglo que tenga sentido: si se filtra el 18/11, el
-        # período anterior no contiene ese día y la referencia queda vacía. Un
-        # error que diga qué usar es mejor que un resultado vacío sin explicación.
-        de_calendario = sorted(set(filtros) & (FILTROS_DE_CALENDARIO | {"franja_hora"}))
-        if de_calendario:
-            raise ValueError(
-                f"La métrica '{nombre}' compara contra el período anterior, y un filtro de "
-                f"{', '.join(de_calendario)} dejaría la referencia vacía (el período anterior "
-                "no tiene esas fechas). Para comparar un día puntual usá "
-                "desvio_facturacion_vs_4_semanas con la dimensión fecha (ahí el filtro de "
-                "fecha sí funciona), o consultá la métrica base para cada fecha por separado.")
         sql_a = _sql_metrica(capa, base, dims, rango, filtros, filtros_extra, periodo)
         sql_r = _sql_metrica(capa, base, dims, _rango(def_periodo["anterior"]), filtros,
                              filtros_extra, periodo)
@@ -308,12 +296,13 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         # Se calcula la serie diaria desde 28 días antes del período, para tener
         # las 4 semanas de referencia del primer día.
         desde, hasta = rango
-        # Los filtros de calendario (ej. fecha = 18/11) no pueden entrar a la
+        # Los filtros con fecha (ej. fecha = 18/11) no pueden entrar a la
         # serie: dejarían afuera los días de referencia (11/11, 04/11...) y el
         # resultado saldría vacío. Se aplican después, sobre la fecha de cada
         # fila ya comparada: "de los días comparados, mostrame este".
-        de_calendario = {d: v for d, v in filtros.items() if d in FILTROS_DE_CALENDARIO}
-        filtros_serie = {d: v for d, v in filtros.items() if d not in FILTROS_DE_CALENDARIO}
+        # Los demás (rubro, hora_del_dia, dia_semana...) valen igual en las dos puntas.
+        con_fecha = {d: v for d, v in filtros.items() if _incluye_fecha(capa, d)}
+        filtros_serie = {d: v for d, v in filtros.items() if d not in con_fecha}
         sql_serie = _sql_metrica(capa, base, dims, (f"({desde}) - 28", hasta), filtros_serie,
                                  filtros_extra, periodo)
         otras = [d for d in dims if d != "fecha"]
@@ -322,10 +311,10 @@ def _sql_derivada(capa, nombre, dims, rango, filtros, filtros_extra, periodo):
         select = [f"a.{d}" for d in dims] + [_alias_base(base, c) for c in cols_base]
         select += [f"AVG(p.{base}) AS {VALOR_REFERENCIA}"]
         donde = [f"a.fecha >= ({desde})", f"a.fecha < ({hasta})"]
-        # a.fecha ya es un día (DATE), y mes y día de la semana se derivan de
-        # él con la misma expresión de la dimensión.
+        # a.fecha ya es un día (DATE), y el mes se deriva de él con la misma
+        # expresión de la dimensión.
         donde += [_condicion(capa["dimensiones"][d]["sql"].replace("{fecha}", "a.fecha"), v)
-                  for d, v in de_calendario.items()]
+                  for d, v in con_fecha.items()]
         comparado = (f"WITH serie AS (\n{indent(sql_serie, '    ')}\n)\n"
                      "SELECT " + ",\n       ".join(select)
                      + "\nFROM serie a\nJOIN serie p ON " + "\n         AND ".join(cruce)
@@ -385,6 +374,47 @@ def _completar_vacios(capa, metrica, cuerpo, dims):
             f"claves AS (\n    SELECT *\n    FROM {' CROSS JOIN '.join(partes)}\n)\n"
             "SELECT " + ",\n       ".join(select)
             + f"\nFROM claves k\nLEFT JOIN base b ON {_cruce('b', 'k', dims)}")
+
+
+def _incluye_fecha(capa, dimension):
+    return bool(capa["dimensiones"][dimension].get("incluye_fecha"))
+
+
+def _validar_dimensiones_con_fecha(capa, metrica, dims, filtros):
+    """Rechaza cortes y filtros con fecha en comparaciones contra otras fechas.
+
+    "18/11 10:00" no existe en otra semana: el grupo no encuentra su par y el
+    resultado sale vacío, con todo en -100 % o, peor, con una referencia
+    incompleta que parece válida. Un error que diga qué usar es mejor. Qué
+    dimensiones tienen fecha y qué excepciones admite cada comparación lo dice
+    el YAML, así una dimensión nueva solo necesita su marca.
+    """
+    m = capa["metricas"][metrica]
+    if m["tipo"] != "derivada":
+        return
+    comparacion = capa["comparaciones"][m["comparacion"]]
+    if not comparacion["contra_otras_fechas"]:
+        return
+    cortes_ok = comparacion.get("dimensiones_alineadas", [])
+    filtros_ok = comparacion.get("filtros_alineados", [])
+    cortes = [d for d in dims if _incluye_fecha(capa, d) and d not in cortes_ok]
+    filtrados = [d for d in filtros if _incluye_fecha(capa, d) and d not in filtros_ok]
+    if not cortes and not filtrados:
+        return
+
+    usos = ([f"cortar por {', '.join(cortes)}"] if cortes else [])
+    usos += [f"filtrar por {', '.join(filtrados)}"] if filtrados else []
+    mensaje = (f"La métrica '{metrica}' compara contra otras fechas, y no se puede "
+               f"{' ni '.join(usos)}: esos valores incluyen la fecha y no se repiten en la "
+               "referencia, así que no habría contra qué comparar.")
+    for d in dict.fromkeys(cortes + filtrados):
+        equivalente = capa["dimensiones"][d].get("equivalente_sin_fecha")
+        if equivalente:
+            mensaje += f" En lugar de {d} usá {equivalente}, que no incluye la fecha."
+    if "fecha" in cortes + filtrados:
+        mensaje += (" Para comparar un día puntual usá desvio_facturacion_vs_4_semanas con la "
+                    "dimensión fecha, o consultá la métrica base para cada fecha por separado.")
+    raise ValueError(mensaje)
 
 
 def _madurez(capa, nombre):

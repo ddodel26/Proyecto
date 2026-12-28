@@ -171,3 +171,31 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
   los períodos ahora es el monto completo, no nulo.
 - **Validación:** `validar_semantica.py` tiene una sección 3 con los dos casos
   (fechas de la semana pasada y de su referencia, y Combustible USD = 0 contra 49,60).
+
+## 13. Dimensiones con fecha en comparaciones contra otras fechas
+
+- **Falla:** el 28/12 Gemini abrió la caída del 18/11 por `franja_hora`, el
+  corte correcto, y recibió 0 filas. `franja_hora` es "18/11 10:00": esa hora no
+  existe en otro miércoles, así que ningún grupo encontraba su par.
+- **Otros casos encontrados al revisar:**
+  - `fecha` en `variacion_facturacion`: 14 filas y ninguna cruzaba.
+  - `mes` como corte en el desvío: el peor, porque daba un número creíble y
+    equivocado (-54,68 % en vez de -54,01 % el 18/11). Descartaba de la
+    referencia el miércoles que caía en octubre.
+- **Cambio:** en el YAML, `incluye_fecha: true` marca esas dimensiones, y cada
+  comparación dice si es `contra_otras_fechas` y qué dimensiones sabe alinear.
+  `semantica.py` lee eso y da un error que sugiere el `equivalente_sin_fecha`.
+  Una dimensión nueva solo necesita su marca.
+- **Nueva dimensión `hora_del_dia`** (0 a 23), que sí se repite entre fechas.
+  `franja_hora` sigue sirviendo contra el total del período (P19).
+- **`dia_semana` no lleva la marca:** "lunes" existe en las dos semanas. Antes
+  filtrarlo en `variacion_facturacion` daba error; ahora funciona. Reemplaza lo
+  que decía la decisión 7 sobre los filtros de calendario.
+- **Prompt:** el resumen de la capa agrega una línea, armada desde la marca, con
+  las dimensiones que incluyen fecha. Sin ella el modelo solo lo sabría por el
+  error, que cuesta una llamada.
+- **Límite que sigue:** en el desvío, un grupo sin ventas ese día no aparece (no
+  sale con 0), y el promedio usa solo los días con ventas. En dólares por hora
+  se nota: el 18/11 hay 11 horas con dato, contra 23 en pesos.
+- **Validación:** sección 4 de `validar_semantica.py`, con valores calculados
+  aparte con SQL directo.

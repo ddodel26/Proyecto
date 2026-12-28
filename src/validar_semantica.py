@@ -245,6 +245,87 @@ def validar_lectura(con):
     return ok
 
 
+def validar_por_hora(con, capa):
+    """El drill-down del 18/11 (P18) y la regla de las dimensiones con fecha.
+
+    Los valores esperados se calcularon con SQL directo sobre transacciones, sin
+    pasar por la capa: así el caso prueba la capa y no se compara consigo misma.
+    """
+    print("\n4) Comparar por hora: el 18/11 de 10:00 a 17:59\n")
+    casos = []
+    franja = list(range(10, 18))
+
+    # tasa_rechazo devuelve también rechazadas e intentos. Los 4 miércoles de
+    # referencia caen en dos meses, y cada período de la capa cubre uno.
+    def por_dia(periodo, fechas):
+        return ejecutar(con, armar_consulta("tasa_rechazo", ["fecha"], periodo,
+                                            filtros={"fecha": fechas, "hora_del_dia": franja}))
+    dia = por_dia("mes_a_la_fecha", ["2026-11-18"])[0]
+    normales = (por_dia("mes_pasado", ["2026-10-21", "2026-10-28"])
+                + por_dia("mes_a_la_fecha", ["2026-11-04", "2026-11-11"]))
+    intentos = sum(f["intentos"] for f in normales)
+    rechazadas = sum(f["transacciones_rechazadas"] for f in normales)
+    casos.append(("intentos: 37 contra 501,50 de promedio en 4 miércoles",
+                  [dia["intentos"], len(normales), fmt(intentos / 4)], [37, 4, "501.50"]))
+    casos.append(("rechazos sin suba: 2 de 37 (5,41 %) contra 7,08 %",
+                  [dia["transacciones_rechazadas"], pct(dia["tasa_rechazo"]),
+                   pct(rechazadas / intentos), dia["tasa_rechazo"] <= rechazadas / intentos],
+                  [2, "5.41", "7.08", True]))
+
+    desvio = "desvio_facturacion_vs_4_semanas"
+    fila = ejecutar(con, armar_consulta(
+        desvio, ["fecha"], "mes_a_la_fecha",
+        filtros={"moneda": "UYU", "fecha": "2026-11-18", "hora_del_dia": franja}))[0]
+    casos.append(("desvío de facturación filtrado a esas horas",
+                  [fmt(fila["valor_periodo"]), fmt(fila["valor_referencia"]), pct(fila[desvio])],
+                  ["116004.33", "1523402.38", "-92.39"]))
+    # La consulta que el 28/12 dio vacío con franja_hora.
+    horas = ejecutar(con, armar_consulta(
+        desvio, ["fecha", "hora_del_dia"], "mes_a_la_fecha",
+        filtros={"moneda": "UYU", "fecha": "2026-11-18"}))
+    casos.append(("desvío cortado por hora: las 8 horas de la franja, todas en baja",
+                  [f["hora_del_dia"] for f in horas
+                   if f["hora_del_dia"] in franja and f[desvio] < -0.5], franja))
+
+    # La regla se prueba sobre lo que diga el YAML: una dimensión nueva con la
+    # marca incluye_fecha queda cubierta sin tocar este archivo.
+    con_fecha = {d for d, v in capa["dimensiones"].items() if v.get("incluye_fecha")}
+    casos.append(("dimensiones marcadas con incluye_fecha",
+                  sorted(con_fecha), ["fecha", "franja_hora", "mes"]))
+
+    def rechaza(metrica, dims, filtros):
+        try:
+            armar_consulta(metrica, dims, "semana_pasada", filtros=filtros)
+            return False
+        except ValueError as e:
+            return "compara contra otras fechas" in str(e)
+
+    for metrica, m in capa["metricas"].items():
+        if m["tipo"] != "derivada":
+            continue
+        comp = capa["comparaciones"][m["comparacion"]]
+        contra_otras = comp["contra_otras_fechas"]
+        base = m.get("dimensiones_obligatorias", [])
+        for uso, permitidas in (("corte", comp.get("dimensiones_alineadas", [])),
+                                ("filtro", comp.get("filtros_alineados", []))):
+            esperado = sorted(con_fecha - set(permitidas)) if contra_otras else []
+            obtenido = sorted(
+                d for d in capa["modelos"]["transacciones"]["dimensiones"]
+                if (rechaza(metrica, list(dict.fromkeys(base + [d])), {}) if uso == "corte"
+                    else rechaza(metrica, base, {d: "x"})))
+            casos.append((f"{metrica}, como {uso} rechaza: {', '.join(esperado) or 'ninguna'}",
+                          obtenido, esperado))
+
+    ok = True
+    for nombre, obtenido, esperado in casos:
+        coincide = obtenido == esperado
+        ok &= coincide
+        print(f"   {'OK   ' if coincide else 'FALLA'}  {nombre}")
+        if not coincide:
+            print(f"          esperado: {esperado}\n          obtenido: {obtenido}")
+    return ok
+
+
 def main():
     # Modo lectura: la validación nunca modifica la base.
     con = duckdb.connect(str(RUTA_DB), read_only=True)
@@ -253,6 +334,7 @@ def main():
     ok = validar_metricas(con, capa)
     ok &= validar_respuestas(con)
     ok &= validar_lectura(con)
+    ok &= validar_por_hora(con, capa)
     con.close()
     print("\nResultado:", "todo OK" if ok else "HAY FALLAS")
     sys.exit(0 if ok else 1)
