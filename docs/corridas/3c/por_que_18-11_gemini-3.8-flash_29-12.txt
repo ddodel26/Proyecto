@@ -1,0 +1,358 @@
+Tope de la sesión: 12; quedan 12
+Cuota de gemini-3.8-flash: quedan 15 de 15 intentos HTTP hoy (tope propio; Google permite 20)
+Modelo: gemini-3.8-flash
+Pregunta: ¿Por qué cayó la facturación el miércoles 18/11?
+  (Gemini respondió en 80.3 s)
+
+--- Vuelta 1: 3352 tokens de entrada, 706 de salida (de ellos 623 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["fecha", "moneda"], "metrica": "desvio_facturacion_vs_4_semanas", "periodo": "mes_a_la_fecha", "filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  WITH datos AS (
+                      SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                             t.moneda AS moneda,
+                             SUM(t.monto) AS facturacion
+                      FROM transacciones t
+                           LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                           LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                      WHERE t.estado = 'aprobada'
+                        AND t.fecha_hora >= ((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28)
+                        AND t.fecha_hora < (getvariable('hoy'))
+                      GROUP BY 1, 2
+                  ),
+                  tiempos AS (
+                      SELECT DISTINCT CAST(h.instante AS DATE) AS fecha
+                      FROM (SELECT unnest(range(CAST(((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+                  ),
+                  grupos AS (SELECT DISTINCT moneda FROM datos)
+                  SELECT t.fecha,
+                         g.moneda,
+                         COALESCE(d.facturacion, 0) AS facturacion
+                  FROM tiempos t
+                  CROSS JOIN grupos g
+                  LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha AND d.moneda IS NOT DISTINCT FROM g.moneda
+              )
+              SELECT a.fecha,
+                     a.moneda,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+              WHERE a.fecha >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AND a.fecha < (getvariable('hoy')) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY fecha, moneda
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "04/10/2026 (domingo)", "hasta": "21/11/2026 (sábado)"}, "columnas": ["fecha", "moneda", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [["2026-11-18", "USD", 7195.18, 7805.24, -0.07816031281549307], ["2026-11-18", "UYU", 1259855.23, 2739547.47, -0.5401228692708143]], "truncado": false}
+  (Gemini respondió en 3.6 s)
+
+--- Vuelta 2: 4368 tokens de entrada, 323 de salida (de ellos 220 de thinking)
+  El modelo pide: consultar_metrica({"filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}, {"dimension": "moneda", "valores": ["UYU"]}], "dimensiones": ["fecha", "moneda", "rubro"], "periodo": "mes_a_la_fecha", "metrica": "desvio_facturacion_vs_4_semanas"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  WITH datos AS (
+                      SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                             t.moneda AS moneda,
+                             c.rubro AS rubro,
+                             SUM(t.monto) AS facturacion
+                      FROM transacciones t
+                           LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                           LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                      WHERE t.estado = 'aprobada'
+                        AND t.fecha_hora >= ((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28)
+                        AND t.fecha_hora < (getvariable('hoy'))
+                        AND t.moneda = 'UYU'
+                      GROUP BY 1, 2, 3
+                  ),
+                  tiempos AS (
+                      SELECT DISTINCT CAST(h.instante AS DATE) AS fecha
+                      FROM (SELECT unnest(range(CAST(((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) - 28) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+                  ),
+                  grupos AS (SELECT DISTINCT moneda, rubro FROM datos)
+                  SELECT t.fecha,
+                         g.moneda,
+                         g.rubro,
+                         COALESCE(d.facturacion, 0) AS facturacion
+                  FROM tiempos t
+                  CROSS JOIN grupos g
+                  LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha AND d.moneda IS NOT DISTINCT FROM g.moneda AND d.rubro IS NOT DISTINCT FROM g.rubro
+              )
+              SELECT a.fecha,
+                     a.moneda,
+                     a.rubro,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+                       AND p.rubro IS NOT DISTINCT FROM a.rubro
+              WHERE a.fecha >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AND a.fecha < (getvariable('hoy')) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY fecha, moneda, rubro
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "04/10/2026 (domingo)", "hasta": "21/11/2026 (sábado)"}, "columnas": ["fecha", "moneda", "rubro", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [["2026-11-18", "UYU", "Combustible", 98626.35, 144504.0875, -0.31748401234670953], ["2026-11-18", "UYU", "Educación", 32119.96, 67103.9725, -0.5213404094668166], ["2026-11-18", "UYU", "Electrodomésticos", 191301.64, 405041.7125, -0.5276989157011822], ["2026-11-18", "UYU", "Entretenimiento", 25428.64, 58570.365, -0.5658446041782392], ["2026-11-18", "UYU", "Farmacias", 52925.03, 115061.5375, -0.5400284825848082], ["2026-11-18", "UYU", "Hogar y ferretería", 13360.54, 115995.085, -0.884818050695855], ["2026-11-18", "UYU", "Indumentaria", 211108.94, 347325.345, -0.3921867694394717], ["2026-11-18", "UYU", "Restaurantes", 127024.66, 193996.2, -0.3452208857699275], ["2026-11-18", "UYU", "Salud", 40790.15, 105763.4925, -0.6143267489015645], ["2026-11-18", "UYU", "Supermercados", 333219.27, 716021.2525, -0.5346237715199661], ["2026-11-18", "UYU", "Tecnología", 114180.01, 338424.6175, -0.6626131667268561], ["2026-11-18", "UYU", "Turismo", 19770.04, 131739.8025, -0.8499311550129278]], "truncado": false}
+  (Gemini respondió en 7.1 s)
+
+--- Vuelta 3: 5647 tokens de entrada, 472 de salida (de ellos 406 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "intentos", "dimensiones": ["fecha"], "filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}], "periodo": "mes_a_la_fecha"})
+    SQL armado:
+      SELECT *
+      FROM (
+          WITH datos AS (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+                AND CAST(t.fecha_hora AS DATE) = '2026-11-18'
+              GROUP BY 1
+          ),
+          tiempos AS (
+              SELECT DISTINCT CAST(h.instante AS DATE) AS fecha
+              FROM (SELECT unnest(range(CAST((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+              WHERE CAST(h.instante AS DATE) = '2026-11-18'
+          ),
+          grupos AS (SELECT DISTINCT 1 AS hay_datos FROM (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+              GROUP BY 1
+          ))
+          SELECT t.fecha,
+                 COALESCE(d.intentos, 0) AS intentos
+          FROM tiempos t
+          CROSS JOIN grupos g
+          LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha
+      ) AS resultado
+      ORDER BY fecha
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "columnas": ["fecha", "intentos"], "filas": [["2026-11-18", 506]], "truncado": false}
+  (Gemini respondió en 9.2 s)
+
+--- Vuelta 4: 6220 tokens de entrada, 123 de salida (de ellos 55 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["fecha", "dia_semana"], "filtros": [{"dimension": "dia_semana", "valores": ["miércoles"]}], "metrica": "intentos", "periodo": "mes_a_la_fecha"})
+    SQL armado:
+      SELECT *
+      FROM (
+          WITH datos AS (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     dayname(t.fecha_hora) AS dia_semana,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+                AND dayname(t.fecha_hora) = 'miércoles'
+              GROUP BY 1, 2
+          ),
+          tiempos AS (
+              SELECT DISTINCT CAST(h.instante AS DATE) AS fecha, dayname(h.instante) AS dia_semana
+              FROM (SELECT unnest(range(CAST((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+              WHERE dayname(h.instante) = 'miércoles'
+          ),
+          grupos AS (SELECT DISTINCT 1 AS hay_datos FROM (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     dayname(t.fecha_hora) AS dia_semana,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+              GROUP BY 1, 2
+          ))
+          SELECT t.fecha,
+                 t.dia_semana,
+                 COALESCE(d.intentos, 0) AS intentos
+          FROM tiempos t
+          CROSS JOIN grupos g
+          LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha AND d.dia_semana IS NOT DISTINCT FROM t.dia_semana
+      ) AS resultado
+      ORDER BY fecha, dia_semana
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "columnas": ["fecha", "dia_semana", "intentos"], "filas": [], "truncado": false, "aviso": "La consulta no devolvió datos (sin filas, o solo nulos): ningún dato cumple el período, los filtros y las condiciones pedidos. No es lo mismo que un valor 0. Revisá que los valores de los filtros existan (abajo, los que hay).", "valores_existentes": {"dia_semana": ["Friday", "Monday", "Saturday", "Sunday", "Thursday", "Tuesday", "Wednesday"]}}
+  (Gemini respondió en 2.0 s)
+
+--- Vuelta 5: 6534 tokens de entrada, 87 de salida (de ellos 20 de thinking)
+  El modelo pide: consultar_metrica({"periodo": "mes_a_la_fecha", "filtros": [{"dimension": "dia_semana", "valores": ["Wednesday"]}], "dimensiones": ["fecha", "dia_semana"], "metrica": "intentos"})
+    SQL armado:
+      SELECT *
+      FROM (
+          WITH datos AS (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     dayname(t.fecha_hora) AS dia_semana,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+                AND dayname(t.fecha_hora) = 'Wednesday'
+              GROUP BY 1, 2
+          ),
+          tiempos AS (
+              SELECT DISTINCT CAST(h.instante AS DATE) AS fecha, dayname(h.instante) AS dia_semana
+              FROM (SELECT unnest(range(CAST((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+              WHERE dayname(h.instante) = 'Wednesday'
+          ),
+          grupos AS (SELECT DISTINCT 1 AS hay_datos FROM (
+              SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                     dayname(t.fecha_hora) AS dia_semana,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+              GROUP BY 1, 2
+          ))
+          SELECT t.fecha,
+                 t.dia_semana,
+                 COALESCE(d.intentos, 0) AS intentos
+          FROM tiempos t
+          CROSS JOIN grupos g
+          LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha AND d.dia_semana IS NOT DISTINCT FROM t.dia_semana
+      ) AS resultado
+      ORDER BY fecha, dia_semana
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "columnas": ["fecha", "dia_semana", "intentos"], "filas": [["2026-11-04", "Wednesday", 970], ["2026-11-11", "Wednesday", 946], ["2026-11-18", "Wednesday", 506], ["2026-11-25", "Wednesday", 988]], "truncado": false}
+  (Gemini respondió en 2.3 s)
+
+--- Vuelta 6: 6796 tokens de entrada, 166 de salida (de ellos 103 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["fecha"], "periodo": "mes_a_la_fecha", "metrica": "tasa_rechazo", "filtros": [{"valores": ["Wednesday"], "dimension": "dia_semana"}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          WITH datos AS (
+              SELECT d.fecha,
+                     COALESCE(n.transacciones_rechazadas, 0) AS transacciones_rechazadas,
+                     d.intentos,
+                     CAST(COALESCE(n.transacciones_rechazadas, 0) AS DOUBLE) / NULLIF(d.intentos, 0) AS tasa_rechazo
+              FROM (
+                  SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                         COUNT(*) AS intentos
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                    AND t.fecha_hora < (getvariable('hoy'))
+                    AND dayname(t.fecha_hora) = 'Wednesday'
+                  GROUP BY 1
+              ) AS d
+              LEFT JOIN (
+                  SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                         COUNT(*) AS transacciones_rechazadas
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'rechazada'
+                    AND t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                    AND t.fecha_hora < (getvariable('hoy'))
+                    AND dayname(t.fecha_hora) = 'Wednesday'
+                  GROUP BY 1
+              ) AS n ON n.fecha IS NOT DISTINCT FROM d.fecha
+          ),
+          tiempos AS (
+              SELECT DISTINCT CAST(h.instante AS DATE) AS fecha
+              FROM (SELECT unnest(range(CAST((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+              WHERE dayname(h.instante) = 'Wednesday'
+          ),
+          grupos AS (SELECT DISTINCT 1 AS hay_datos FROM (
+              SELECT d.fecha,
+                     COALESCE(n.transacciones_rechazadas, 0) AS transacciones_rechazadas,
+                     d.intentos,
+                     CAST(COALESCE(n.transacciones_rechazadas, 0) AS DOUBLE) / NULLIF(d.intentos, 0) AS tasa_rechazo
+              FROM (
+                  SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                         COUNT(*) AS intentos
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                    AND t.fecha_hora < (getvariable('hoy'))
+                  GROUP BY 1
+              ) AS d
+              LEFT JOIN (
+                  SELECT CAST(t.fecha_hora AS DATE) AS fecha,
+                         COUNT(*) AS transacciones_rechazadas
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'rechazada'
+                    AND t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                    AND t.fecha_hora < (getvariable('hoy'))
+                  GROUP BY 1
+              ) AS n ON n.fecha IS NOT DISTINCT FROM d.fecha
+          ))
+          SELECT t.fecha,
+                 COALESCE(d.transacciones_rechazadas, 0) AS transacciones_rechazadas,
+                 COALESCE(d.intentos, 0) AS intentos,
+                 d.tasa_rechazo
+          FROM tiempos t
+          CROSS JOIN grupos g
+          LEFT JOIN datos d ON d.fecha IS NOT DISTINCT FROM t.fecha
+      ) AS resultado
+      ORDER BY fecha
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "columnas": ["fecha", "transacciones_rechazadas", "intentos", "tasa_rechazo"], "filas": [["2026-11-04", 69, 970, 0.0711340206185567], ["2026-11-11", 62, 946, 0.06553911205073996], ["2026-11-18", 34, 506, 0.06719367588932806], ["2026-11-25", 81, 988, 0.08198380566801619]], "truncado": false}
+  (Gemini respondió en 3.5 s)
+
+--- Vuelta 7: 7216 tokens de entrada, 223 de salida (de ellos 134 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["franja_hora"], "filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}], "metrica": "intentos", "periodo": "mes_a_la_fecha", "orden": [{"sentido": "asc", "columna": "franja_hora"}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          WITH datos AS (
+              SELECT date_trunc('hour', t.fecha_hora) AS franja_hora,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+                AND CAST(t.fecha_hora AS DATE) = '2026-11-18'
+              GROUP BY 1
+          ),
+          tiempos AS (
+              SELECT DISTINCT date_trunc('hour', h.instante) AS franja_hora
+              FROM (SELECT unnest(range(CAST((CAST(date_trunc('month', getvariable('hoy')) AS DATE)) AS TIMESTAMP), CAST((getvariable('hoy')) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+              WHERE CAST(h.instante AS DATE) = '2026-11-18'
+          ),
+          grupos AS (SELECT DISTINCT 1 AS hay_datos FROM (
+              SELECT date_trunc('hour', t.fecha_hora) AS franja_hora,
+                     COUNT(*) AS intentos
+              FROM transacciones t
+                   LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                   LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+              WHERE t.fecha_hora >= (CAST(date_trunc('month', getvariable('hoy')) AS DATE))
+                AND t.fecha_hora < (getvariable('hoy'))
+              GROUP BY 1
+          ))
+          SELECT t.franja_hora,
+                 COALESCE(d.intentos, 0) AS intentos
+          FROM tiempos t
+          CROSS JOIN grupos g
+          LEFT JOIN datos d ON d.franja_hora IS NOT DISTINCT FROM t.franja_hora
+      ) AS resultado
+      ORDER BY franja_hora ASC NULLS LAST
+  Recibe: {"periodo": {"nombre": "mes_a_la_fecha", "desde": "01/11/2026 (domingo)", "hasta": "28/11/2026 (sábado)"}, "columnas": ["franja_hora", "intentos"], "filas": [["2026-11-18 00:00:00", 9], ["2026-11-18 01:00:00", 3], ["2026-11-18 02:00:00", 5], ["2026-11-18 03:00:00", 1], ["2026-11-18 04:00:00", 0], ["2026-11-18 05:00:00", 3], ["2026-11-18 06:00:00", 5], ["2026-11-18 07:00:00", 18], ["2026-11-18 08:00:00", 30], ["2026-11-18 09:00:00", 43], ["2026-11-18 10:00:00", 3], ["2026-11-18 11:00:00", 6], ["2026-11-18 12:00:00", 5], ["2026-11-18 13:00:00", 6], ["2026-11-18 14:00:00", 5], ["2026-11-18 15:00:00", 2], ["2026-11-18 16:00:00", 6], ["2026-11-18 17:00:00", 4], ["2026-11-18 18:00:00", 81], ["2026-11-18 19:00:00", 73], ["2026-11-18 20:00:00", 59], ["2026-11-18 21:00:00", 68], ["2026-11-18 22:00:00", 50], ["2026-11-18 23:00:00", 21]], "truncado": false}
+
+Intentos HTTP de esta corrida: 8; quedan -8 de 12
+Error 429 de la API de Gemini: You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 5, model: gemini-3.8-flash, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 40.606201799s.

@@ -1,4 +1,4 @@
-# Etapa 3c: pruebas del 22/12 y del 28/12/2026
+# Etapa 3c: pruebas del 22/12, 28/12 y 29/12/2026
 
 Conversación (`--chat`), drill-down de "por qué", errores y vacíos, y respuesta
 parcial al llegar a `MAX_VUELTAS`. Tope de la sesión: 12 intentos HTTP por modelo.
@@ -140,15 +140,69 @@ La misma consulta (facturación, mes pasado, rubro 'super') ahora devuelve los 1
 rubros, incluido Supermercados, y no monedas. Falta ver cómo lo usa Gemini.
 `validar_semantica.py`: todo OK.
 
+## Pruebas reales del 29/12/2026
+
+Tope de 12 intentos HTTP; se usaron 11. Todo con gemini-3.8-flash: no hubo ningún
+503/504, así que no hizo falta pasar a gemini-3.6-flash. Se corrieron cerca de las
+18:20, no temprano.
+
+| # | Prueba | Modelo | Intentos | Resultado |
+|---|---|---|---|---|
+| 1 | "¿Por qué cayó la facturación el miércoles 18/11?" | gemini-3.8-flash | 8 (1 con 429) | **Sin respuesta final**: 7 consultas bien y 429 en la vuelta 8 |
+| 2 | Error forzado (rubro 'super') | gemini-3.8-flash | 3 | Bien, con una llamada menos que el 22/12 |
+| 3 | Conversación de 3 turnos | — | 0 | **No se corrió**: quedaba 1 intento y necesita unos 6 |
+
+Trazas sin recortar: [18/11](3c/por_que_18-11_gemini-3.8-flash_29-12.txt) y
+[error forzado](3c/error_forzado_gemini-3.8-flash_29-12.txt). Se corrieron con un
+lanzador temporal (no quedó en el repo) que corta en 12. En la prueba 2, además,
+dejaba 13 s entre pedidos.
+
+### 1. El 18/11: llegó a los datos, no a la conclusión
+
+| Vuelta | Qué consultó | Qué encontró |
+|---|---|---|
+| 1 | Desvío contra 4 semanas, por moneda | UYU -54,01 %; USD -7,82 % |
+| 2 | Lo mismo por rubro, en UYU | Cayeron los 12 rubros, entre 32 % y 88 % |
+| 3 | Intentos del 18/11 | 506 |
+| 4 | Intentos de los `miércoles` | Vacío: los días están en inglés |
+| 5 | Intentos de los `Wednesday` | 970, 946, **506** y 988 |
+| 6 | Tasa de rechazo de los miércoles | 6,72 % el 18/11; 6,55 % a 8,20 % los otros |
+| 7 | Intentos del 18/11 por `franja_hora` | De 2 a 6 por hora entre las 10 y las 17 |
+| 8 | (cierre) | 429 |
+
+- **Mejoró:** esta vez puso la dimensión `fecha` en la primera consulta (el 28/12
+  perdió una llamada en eso) y separó intentos de rechazos.
+- **Faltó:** comparar esas horas con otros miércoles y escribir la conclusión.
+  La respuesta no se puede evaluar.
+- **El 429 fue por minuto, no por día:** el plan gratuito permite 5 pedidos por
+  minuto a este modelo. Con respuestas de 2 a 9 s, el agente lo superó. No se había
+  visto en las pruebas anteriores de la 3c, con respuestas más lentas.
+
+### Problemas encontrados (sin corregir)
+
+1. **El agente trata todo 429 como cuota diaria agotada.** Corta la pregunta, aunque
+   Google pedía esperar 40 s, y `marcar_agotada` anota 20 llamadas en el registro
+   local. Hoy el registro quedó en 23 y los intentos reales fueron 11.
+2. **`MAX_VUELTAS` queda justo para un "por qué".** La vuelta 8 ya era la última, sin
+   herramientas: aun sin el 429, la respuesta habría salido marcada como parcial.
+3. **`dia_semana` está en inglés** y el modelo probó en español. El aviso con
+   `valores_existentes` lo corrigió, pero costó una vuelta de las 8.
+
+### 2. Error forzado: la lista correcta ahorra una llamada
+
+Filtró `rubro = 'super'`, recibió el aviso con los 12 rubros y pasó directo a
+Supermercados: 3 llamadas contra 4 del 22/12 (aquella vez con 3.6-flash). Respondió
+$ 22.131.677,30 y US$ 2.611,12, igual que el SQL directo, y aclaró que asumió esa
+categoría. Las fechas del texto (01/10 al 31/10) también están bien.
+
 ## Pendiente
 
-- ~~Decidir cómo comparar por hora~~: resuelto el 28/12 con `hora_del_dia` y un
-  error para las dimensiones con fecha (decisión 13). La capa ya reproduce el
-  resultado esperado (`validar_semantica.py`, sección 4). Falta verlo con Gemini.
+- Decidir qué hacer con los tres problemas de arriba. El del 429 por minuto va
+  primero: puede volver a cortar cualquier pregunta larga.
 - Drill-down del 18/11 hasta la respuesta final. Resultado esperado: la caída no
   está en un rubro, sino en la franja de 10 a 17:59 h, por falta de intentos (37
   contra 501,5) y no por rechazos (5,41 % contra 7,08 %).
-- Error forzado con Gemini, para ver si la lista correcta ahorra una llamada.
+- Ver con Gemini la comparación por `hora_del_dia` (decisión 13): el 29/12 no la usó.
 - Conversación de 3 turnos con Gemini, para confirmar las fechas y los nulos
   (corregidos en la herramienta el 22/12, decisiones 11 y 12).
 - La respuesta parcial al llegar a `MAX_VUELTAS` solo se probó con el modelo
