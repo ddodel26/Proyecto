@@ -236,3 +236,37 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
 - **Validación:** cuatro casos más en la sección 5. Además se compararon una vez
   880 consultas contra la versión anterior: ninguna fila cambió y las agregadas
   están todas en 0 o nulo.
+
+## 16. 429 por minuto: esperar y reintentar, y un ritmo mínimo entre pedidos
+
+- **Falla:** Google usa el mismo código 429 para el límite por minuto (5 pedidos) y
+  el diario (20). El agente tomaba los dos como diario: el 29/12 cortó el "por qué"
+  del 18/11 en la vuelta 8 y anotó el día como agotado.
+- **Distinguirlos:** se lee el `quotaId` del detalle del error (`PerMinute` o
+  `PerDay`) y, si no viene, el texto. Si no dice ninguno, o dice los dos, se trata
+  como diario: es mejor cortar que insistir.
+- **Por minuto:** se espera lo que pide Google (60 s si no lo dice) y se reintenta,
+  hasta 2 veces. El intento se cuenta como uno, igual que los otros fallidos.
+- **Diario:** corta y marca el día, como antes, pero con un tipo propio
+  (`CuotaDiariaAgotada`). `correr_preguntas.py` corta la tanda solo con ese.
+- **Ritmo:** 13 s entre pedidos al mismo modelo. 12 es el límite justo; el segundo
+  extra es margen. La hora del último pedido se guarda en el registro local y no en
+  memoria, para que valga también entre dos corridas seguidas.
+- **Costo:** una pregunta de 3 llamadas tarda al menos 26 s, y una de 12, casi 2
+  minutos y medio.
+
+## 17. MAX_VUELTAS pasa de 8 a 12
+
+- **Motivo:** la última vuelta es solo para cerrar, así que con 8 quedaban 7
+  consultas. El "por qué" del 18/11 las usó todas sin llegar a comparar las horas.
+- **Costo:** es un techo, las preguntas simples siguen usando 2 o 3. Pero un "por
+  qué" que llegue a 12 se lleva casi todo el tope propio de 15 intentos por día.
+
+## 18. `dia_semana` en español
+
+- **Falla:** los valores salían de `dayname()`, en inglés. El modelo filtró
+  "miércoles", como dice la pregunta, y recibió un vacío.
+- **Cambio:** en el YAML, una lista en español indexada con `isodow`. Vale para
+  cortes y filtros, porque los dos usan esa expresión.
+- **No cambia:** `sql/p18.sql` y la hoja de respuestas siguen con "Wednesday". Son
+  la referencia independiente de la capa, y la validación no compara esa columna.

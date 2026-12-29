@@ -375,6 +375,34 @@ def validar_sin_ventas(con):
     return informar(casos)
 
 
+def validar_dia_semana(con):
+    """dia_semana en español: el 29/12 el modelo filtró "miércoles" y dio vacío."""
+    print("\n6) Días de la semana en español\n")
+    casos = []
+    # 16 al 22/11/2026: una semana completa, de lunes a domingo.
+    filas = ejecutar(con, armar_consulta("intentos", ["fecha", "dia_semana"], "semana_pasada"))
+    casos.append(("cada fecha de la semana pasada con su nombre",
+                  [[str(f["fecha"]), f["dia_semana"]] for f in sorted(filas, key=lambda f: f["fecha"])],
+                  [["2026-11-16", "lunes"], ["2026-11-17", "martes"], ["2026-11-18", "miércoles"],
+                   ["2026-11-19", "jueves"], ["2026-11-20", "viernes"], ["2026-11-21", "sábado"],
+                   ["2026-11-22", "domingo"]]))
+    # Los mismos números que la traza del 29/12 dio con 'Wednesday'.
+    filas = ejecutar(con, armar_consulta("intentos", ["fecha"], "mes_a_la_fecha",
+                                         filtros={"dia_semana": "miércoles"}))
+    casos.append(("filtro 'miércoles': los 4 del mes, con el 18/11 en 506",
+                  [[str(f["fecha"]), f["intentos"]] for f in filas],
+                  [["2026-11-04", 970], ["2026-11-11", 946], ["2026-11-18", 506],
+                   ["2026-11-25", 988]]))
+    # En una derivada el filtro va sobre otra columna (a.fecha): se prueba aparte.
+    fila = ejecutar(con, armar_consulta(
+        "desvio_facturacion_vs_4_semanas", ["fecha"], "semana_pasada",
+        filtros={"moneda": "UYU", "dia_semana": "miércoles"}))
+    casos.append(("filtro 'miércoles' en el desvío contra 4 semanas",
+                  [[str(f["fecha"]), pct(f["desvio_facturacion_vs_4_semanas"])] for f in fila],
+                  [["2026-11-18", "-54.01"]]))
+    return informar(casos)
+
+
 def informar(casos):
     ok = True
     for nombre, obtenido, esperado in casos:
@@ -396,6 +424,7 @@ def main():
     ok &= validar_lectura(con)
     ok &= validar_por_hora(con, capa)
     ok &= validar_sin_ventas(con)
+    ok &= validar_dia_semana(con)
     con.close()
     print("\nResultado:", "todo OK" if ok else "HAY FALLAS")
     sys.exit(0 if ok else 1)

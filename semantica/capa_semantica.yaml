@@ -165,8 +165,11 @@ dimensiones:
     sql: CAST(date_trunc('month', {fecha}) AS DATE)
     incluye_fecha: true
   dia_semana:
-    descripcion: Nombre del día de la semana, en inglés (Monday, Tuesday...).
-    sql: dayname({fecha})
+    descripcion: Nombre del día de la semana, en español y minúscula (lunes, martes, miércoles, jueves, viernes, sábado, domingo).
+    # Lista propia y no dayname(), que solo da nombres en inglés: el modelo
+    # filtra con la palabra de la pregunta ("miércoles") y no encontraba nada.
+    # isodow va de 1 (lunes) a 7 (domingo) y las listas de DuckDB empiezan en 1.
+    sql: "['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][isodow({fecha})]"
   franja_hora:
     descripcion: Hora reloj de un día concreto (ej. 2026-11-20 20:00 = de 20:00 a 20:59 de ese día), no "todas las 20 h".
     sql: date_trunc('hour', {fecha})

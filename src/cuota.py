@@ -5,11 +5,16 @@ dice cuántas quedan hasta que se agotan (error 429), así que las contamos acá
 para poder planificar una corrida antes de arrancarla.
 
 Es una estimación: si se usa la misma clave desde otro lado (otro script, otra
-máquina), este registro no se entera. Cuando la API responde 429, el registro
-se corrige solo y marca el día como agotado.
+máquina), este registro no se entera. Cuando la API responde 429 por el límite
+diario, el registro se corrige solo y marca el día como agotado. Un 429 por el
+límite por minuto no lo toca: ese se arregla esperando (ver agente.py).
+
+También marca el ritmo: guarda la hora del último pedido para no pasar de los
+pedidos por minuto que permite Google.
 """
 
 import json
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -22,6 +27,11 @@ LIMITE_DIARIO = 20  # el de Google, para el plan gratuito
 # los que registramos, así que se deja margen. Es el único lugar donde se fija:
 # lo usan el control previo y el corte de correr_preguntas.py, y la tanda diaria.
 TOPE_DIARIO = 15
+
+# El plan gratuito permite 5 pedidos por minuto y por modelo (visto en el 429
+# del 29/12). 60 / 5 = 12 s justos; el segundo extra es margen, porque lo que
+# cuenta Google es cuándo le llegan los pedidos y no cuándo salen de acá.
+SEGUNDOS_ENTRE_PEDIDOS = 13
 
 # Google renueva la cuota diaria a la medianoche hora del Pacífico, no a la
 # medianoche local: el "día" del registro tiene que ser el de allá.
@@ -57,11 +67,25 @@ def registrar_llamada(modelo):
     _intentos_esta_ejecucion += 1
     registro = _leer()
     registro["llamadas"][modelo] = registro["llamadas"].get(modelo, 0) + 1
+    # En el archivo y no en memoria: dos corridas seguidas son dos procesos
+    # distintos, y para Google los pedidos caen en el mismo minuto.
+    registro.setdefault("ultimo_pedido", {})[modelo] = time.time()
     _guardar(registro)
 
 
+def espera_por_ritmo(modelo):
+    """Segundos que faltan para poder mandar otro pedido sin pasar el límite por minuto."""
+    ultimo = _leer().get("ultimo_pedido", {}).get(modelo)
+    if ultimo is None:
+        return 0
+    # El min cubre un cambio de hora del reloj hacia atrás: sin él, un "último
+    # pedido" que quedó en el futuro frenaría todo por mucho más que el ritmo.
+    return min(max(ultimo + SEGUNDOS_ENTRE_PEDIDOS - time.time(), 0), SEGUNDOS_ENTRE_PEDIDOS)
+
+
 def marcar_agotada(modelo):
-    """La API dijo 429: manda la API, aunque el conteo local diga otra cosa."""
+    """La API dijo 429 por el límite DIARIO: manda la API, aunque el conteo local
+    diga otra cosa."""
     registro = _leer()
     registro["llamadas"][modelo] = max(registro["llamadas"].get(modelo, 0), LIMITE_DIARIO)
     _guardar(registro)

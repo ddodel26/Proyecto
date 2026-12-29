@@ -178,11 +178,14 @@ dejaba 13 s entre pedidos.
   minuto a este modelo. Con respuestas de 2 a 9 s, el agente lo superó. No se había
   visto en las pruebas anteriores de la 3c, con respuestas más lentas.
 
-### Problemas encontrados (sin corregir)
+### Problemas encontrados
+
+Los tres se corrigieron después de las pruebas, sin cuota (decisiones 16 a 18). Se
+probaron con un modelo falso y con `validar_semantica.py`; falta verlos con Gemini.
 
 1. **El agente trata todo 429 como cuota diaria agotada.** Corta la pregunta, aunque
    Google pedía esperar 40 s, y `marcar_agotada` anota 20 llamadas en el registro
-   local. Hoy el registro quedó en 23 y los intentos reales fueron 11.
+   local. El registro quedó en 23 y los intentos reales fueron 11 (ya corregido).
 2. **`MAX_VUELTAS` queda justo para un "por qué".** La vuelta 8 ya era la última, sin
    herramientas: aun sin el 429, la respuesta habría salido marcada como parcial.
 3. **`dia_semana` está en inglés** y el modelo probó en español. El aviso con
@@ -197,8 +200,6 @@ categoría. Las fechas del texto (01/10 al 31/10) también están bien.
 
 ## Pendiente
 
-- Decidir qué hacer con los tres problemas de arriba. El del 429 por minuto va
-  primero: puede volver a cortar cualquier pregunta larga.
 - Drill-down del 18/11 hasta la respuesta final. Resultado esperado: la caída no
   está en un rubro, sino en la franja de 10 a 17:59 h, por falta de intentos (37
   contra 501,5) y no por rechazos (5,41 % contra 7,08 %).

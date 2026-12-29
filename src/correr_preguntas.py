@@ -24,7 +24,8 @@ import os
 from dotenv import load_dotenv
 
 import cuota
-from agente import MAX_VUELTAS, MODELO_POR_DEFECTO, costo_usd, preguntar
+from agente import (MAX_VUELTAS, MODELO_POR_DEFECTO, CuotaDiariaAgotada, costo_usd,
+                    preguntar)
 from generar_datos import RAIZ
 
 # Llamadas al modelo por pregunta, según las corridas hechas: listar_capa,
@@ -151,8 +152,9 @@ def main():
             fallidas.append((id_, str(e)))
             print(f"   ERROR: {e}")
             guardar(f"en curso ({len(secciones)} de {len(preguntas)} preguntas)")
-            # Un 429 es cuota agotada: las preguntas que siguen van a fallar igual.
-            if "Error 429" in str(e):
+            # Sin cuota diaria, las preguntas que siguen van a fallar igual. Un
+            # 429 por minuto no llega acá con este tipo: ese se espera y reintenta.
+            if isinstance(e, CuotaDiariaAgotada):
                 print("   Cuota agotada: se cortan las preguntas restantes.")
                 break
             continue

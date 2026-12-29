@@ -18,6 +18,7 @@ El modelo sale de GEMINI_MODEL en .env (por defecto, MODELO_POR_DEFECTO).
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import date, datetime
@@ -40,8 +41,10 @@ from semantica import (OPERADORES, armar_consulta, cargar_capa, columnas_de_sali
 MODELO_POR_DEFECTO = "gemini-3.8-flash"
 
 # Tope de llamadas al modelo por pregunta, para que un modelo que se trabe
-# pidiendo herramientas no gaste sin fin.
-MAX_VUELTAS = 8
+# pidiendo herramientas no gaste sin fin. 12 y no 8: un "por qué" encadena varios
+# cortes, y el 29/12 el del 18/11 llegó a la octava sin haber terminado. Es un
+# techo, no un objetivo: una pregunta simple sigue usando 2 o 3.
+MAX_VUELTAS = 12
 
 # Segundos máximos de espera por una respuesta de Gemini. Sin tope, una llamada
 # colgada frena todo sin avisar (pasó en la tanda del 13/12).
@@ -56,6 +59,10 @@ MAX_VUELTAS = 8
 # 60-80 s con menos de 300 tokens de thinking. La demora es de la cola de
 # Google, no del razonamiento.
 TIMEOUT_GEMINI_S = 180
+
+# Espera ante un 429 por minuto si Google no dice cuánto: un minuto entero
+# alcanza seguro para que se renueve ese límite.
+ESPERA_429_S = 60
 
 # Tope de filas que se le devuelven al modelo: cada fila son tokens que se
 # reenvían en todas las vueltas siguientes.
@@ -565,14 +572,52 @@ def preguntar(pregunta, traza=False, capa_en_prompt=True, respetar_tope=False):
         sesion.cerrar()
 
 
+class CuotaDiariaAgotada(RuntimeError):
+    """429 por el límite diario. Tiene tipo propio para que quien corre varias
+    preguntas sepa que las que siguen van a fallar igual."""
+
+
+def _es_429_por_minuto(e):
+    """Google usa el mismo código 429 para el límite por minuto (se arregla
+    esperando) y para el diario (no). La diferencia está en el detalle."""
+    # Primero los ids de cuota (ej. GenerateRequestsPerMinute...), que son para
+    # programas; si no vinieron, el texto ("requests per minute limit exceeded").
+    ids = " ".join(v.get("quotaId", "") for d in _detalles(e) for v in d.get("violations", []))
+    texto = (ids if re.search(r"per(minute|day)", ids, re.I) else e.message or "").lower()
+    texto = texto.replace(" ", "")
+    # Si se pasaron los dos, manda el diario: esperar un minuto no alcanza. Y si
+    # no dice ninguno, se trata como diario: es mejor cortar que insistir.
+    return "perminute" in texto and "perday" not in texto
+
+
+def _espera_pedida(e):
+    """Segundos que Google pide esperar, o ESPERA_429_S si no lo dice."""
+    pedidos = [d["retryDelay"] for d in _detalles(e) if d.get("retryDelay")]
+    m = (re.fullmatch(r"([\d.]+)s", str(pedidos[0])) if pedidos
+         else re.search(r"retry in ([\d.]+)s", e.message or ""))
+    # +1: reintentar en el segundo justo puede caer todavía dentro del límite.
+    return float(m.group(1)) + 1 if m else ESPERA_429_S
+
+
+def _detalles(e):
+    # details es la respuesta cruda: {"error": {"details": [...]}}. Puede no
+    # tener esa forma (ej. un error de un proxy), y eso no debe tapar el 429.
+    try:
+        return [d for d in e.details["error"]["details"] if isinstance(d, dict)]
+    except (KeyError, TypeError):
+        return []
+
+
 def _llamar_modelo(cliente, modelo, historial, config, traza,
-                   reintentos_5xx=1, reintentos_timeout=1, respetar_tope=False):
+                   reintentos_5xx=1, reintentos_timeout=1, reintentos_por_minuto=2,
+                   respetar_tope=False):
     # Los 5xx (ej. 503 "modelo saturado") son de Google y suelen ser pasajeros:
-    # se reintenta. Los 4xx (clave, cuota, parámetros) no se arreglan
-    # reintentando, así que cortan enseguida.
+    # se reintenta. Los 4xx (clave, cuota diaria, parámetros) no se arreglan
+    # reintentando, así que cortan enseguida. La excepción es el 429 por minuto:
+    # alcanza con esperar lo que pide Google.
     # Tanto un 5xx como un timeout se reintentan una sola vez: con un tope de
     # 15 intentos por día, una vuelta trabada no puede llevarse 4.
-    fallas_5xx = fallas_timeout = 0
+    fallas_5xx = fallas_timeout = fallas_por_minuto = 0
     while True:
         # Ahora que una pregunta fallida no corta la tanda, se pueden encadenar
         # más intentos: el tope se mira antes de CADA intento (también
@@ -581,6 +626,13 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
         if respetar_tope and cuota.restantes(modelo) == 0:
             raise RuntimeError(f"Tope propio de {cuota.TOPE_DIARIO} intentos del día alcanzado: "
                                "no se manda el pedido.")
+        # Ritmo mínimo entre pedidos: es más barato esperar unos segundos que
+        # recibir un 429, que gasta un intento y obliga a esperar más.
+        espera = cuota.espera_por_ritmo(modelo)
+        if espera:
+            if traza:
+                print(f"  (Espera de {espera:.0f} s para no pasar el límite por minuto)")
+            time.sleep(espera)
         # Se cuenta ANTES de mandar, cada intento: respondido, 5xx, 429 o
         # timeout. No sabemos qué intentos fallidos cobra Google (el 14/12
         # contó 20 pedidos para 8 vueltas del agente), así que se cuentan
@@ -633,8 +685,21 @@ def _llamar_modelo(cliente, modelo, historial, config, traza,
                 print(f"  (Gemini cortó la conexión; reintento en {espera} s)")
             time.sleep(espera)
         except errors.APIError as e:
+            if e.code == 429 and _es_429_por_minuto(e):
+                # No se marca el día como agotado: el intento ya se contó como
+                # uno más, igual que los otros fallidos.
+                fallas_por_minuto += 1
+                if fallas_por_minuto > reintentos_por_minuto:
+                    raise RuntimeError(f"Límite por minuto de Gemini, también en "
+                                       f"{reintentos_por_minuto} reintentos: {e.message}") from e
+                espera = _espera_pedida(e)
+                if traza:
+                    print(f"  (429 por minuto; reintento en {espera:.0f} s)")
+                time.sleep(espera)
+                continue
             if e.code == 429:
                 cuota.marcar_agotada(modelo)
+                raise CuotaDiariaAgotada(f"Error 429 de la API de Gemini: {e.message}") from e
             raise RuntimeError(f"Error {e.code} de la API de Gemini: {e.message}") from e
 
 
