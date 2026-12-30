@@ -270,3 +270,18 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
   cortes y filtros, porque los dos usan esa expresión.
 - **No cambia:** `sql/p18.sql` y la hoja de respuestas siguen con "Wednesday". Son
   la referencia independiente de la capa, y la validación no compara esa columna.
+
+## 19. Cierre de la 3c con el "por qué" del 18/11 demostrado en partes
+
+- **Situación:** de seis corridas, ninguna llegó a la respuesta final. La mejor (29/12)
+  hizo 7 consultas, llegó a la franja de 10 a 17 y se cortó por el límite por minuto.
+  Las tres del 30/12 se cortaron por 503/504 de Google.
+- **Decisión:** cerrar la etapa y pasar la prueba completa a la evaluación de la etapa
+  5, junto con `MAX_VUELTAS` en 12 y los días en español con Gemini real.
+- **Por qué:** lo que falta depende de la disponibilidad del plan gratuito, no de un
+  cambio en el agente. Los límites propios que cortaron la corrida del 29/12 ya están
+  corregidos (decisiones 16 y 17).
+- **Qué no se puede afirmar:** que el agente explica la caída. Encontró la franja, pero
+  no la comparó con otros miércoles ni escribió una conclusión.
+- **Resumen de la etapa** (qué se construyó, bugs y pendientes):
+  [corridas/resumen_3c.md](corridas/resumen_3c.md).

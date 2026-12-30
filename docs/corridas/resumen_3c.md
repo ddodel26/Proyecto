@@ -1,4 +1,89 @@
-# Etapa 3c: pruebas del 22/12, 28/12, 29/12 y 30/12/2026
+# Resumen final de la etapa 3c
+
+La etapa 3c (conversación, preguntas de "por qué", errores y vacíos) se cerró el
+30/12/2026. **La conversación y el error forzado salieron bien con Gemini real. El
+"por qué" del 18/11 quedó demostrado en partes:** ninguna corrida llegó a escribir la
+conclusión, y la prueba completa pasa a la etapa 5.
+
+## Resultado final
+
+| Prueba | Estado | Evidencia |
+|---|---|---|
+| Conversación de 3 turnos | Bien | [30/12, 3.6-flash](3c/chat_gemini-3.6-flash_30-12.txt): fechas, nulos y números correctos |
+| Error forzado (rubro 'super') | Bien | [29/12, 3.8-flash](3c/error_forzado_gemini-3.8-flash_29-12.txt): corrigió a Supermercados y lo avisó |
+| "¿Por qué cayó la facturación el 18/11?" | **En partes** | [29/12, 3.8-flash](3c/por_que_18-11_gemini-3.8-flash_29-12.txt): llegó a la franja de 10 a 17, sin respuesta final |
+| Respuesta parcial al llegar al límite de vueltas | Solo con modelo falso | Ver "Pruebas sin cuota" |
+
+### El "por qué" del 18/11: qué quedó demostrado y qué no
+
+El 29/12 el agente hizo 7 consultas en 7 vueltas y se cortó en la octava por un límite
+técnico (429 por minuto), no por un error de razonamiento.
+
+- **Demostrado:** confirmó la caída contra 4 semanas (-54,01 % en pesos), vio que
+  cayeron los 12 rubros, comparó intentos y tasa de rechazo con los otros miércoles
+  (506 intentos contra 946 a 988; tasa parecida) y abrió el día por hora, donde se ve
+  el hueco: de 2 a 6 intentos por hora entre las 10 y las 17.
+- **No demostrado:** que compare esas horas con las de otros miércoles y que escriba la
+  conclusión, separando hechos de hipótesis. No se sabe qué habría respondido.
+- **Los otros intentos:** 28/12 (dos) y 30/12 (tres) se cortaron antes, por 503/504 de
+  Google o por el tope de intentos de la sesión.
+
+## Qué se construyó
+
+- **Modo conversación** (`--chat`): una clase `Sesion` guarda el historial entre turnos
+  y muestra el costo por turno y acumulado.
+- **Guía para preguntas de "por qué"** en el system prompt: confirmar el hecho, abrir
+  por una dimensión a la vez y separar volumen de rechazos.
+- **Vacíos y errores explicados:** el modelo recibe un aviso y los valores que existen,
+  y puede reformular. Ningún error de una herramienta corta la sesión.
+- **Respuesta parcial** al llegar a `MAX_VUELTAS`, en vez de perder lo encontrado.
+- **Fechas exactas en cada resultado** y comparaciones con `valor_periodo` y
+  `valor_referencia`.
+- **Capa semántica:** dimensión `hora_del_dia`, control de las dimensiones que incluyen
+  fecha, horas y días sin movimiento en 0, y días de la semana en español.
+- **Límite por minuto:** ritmo de 13 s entre pedidos y espera ante un 429 por minuto.
+- **Validación:** secciones 3 a 6 de `validar_semantica.py`, sin gastar cuota.
+
+## Bugs encontrados
+
+Todos corregidos. El detalle está en [decisiones.md](../decisiones.md).
+
+| Bug | Cómo se vio | Decisión |
+|---|---|---|
+| El desvío filtrado a un día daba vacío: el filtro borraba también la referencia | Al preparar el caso del 18/11 | 7 |
+| `valores_existentes` listaba monedas en vez de rubros | Error forzado, 22/12 | 8 |
+| Fechas mal calculadas en el texto (17/11 al 23/11) | Conversación, 22/12 | 11 |
+| Un nulo leído al revés (Combustible en USD) | Conversación, 22/12 | 12 |
+| El desvío por `franja_hora` daba 0 filas | 18/11, 28/12 | 13 |
+| El desvío cortado por `mes` daba un número creíble y equivocado (-54,68 %) | Revisión sin cuota, 28/12 | 13 |
+| Las horas sin ventas desaparecían e inflaban el promedio de referencia | Revisión sin cuota, 28/12 | 14 y 15 |
+| Un 429 por minuto se tomaba como cuota diaria agotada | 18/11, 29/12 | 16 |
+| 8 vueltas no alcanzaban para un "por qué" | 18/11, 29/12 | 17 |
+| `dia_semana` estaba en inglés | 18/11, 29/12 | 18 |
+
+**Lo que enseñan:** los más peligrosos no fueron los que daban error, sino los que
+daban un resultado creíble (el corte por `mes`, las horas que faltaban). Y los errores
+de fechas y nulos se arreglaron dándole el dato al modelo, no pidiéndole más cuidado.
+
+## Qué queda para la etapa 5 (evaluación completa)
+
+Se suma a lo que dejó la [3b](resumen_3b.md) (P19 y las trampas con el prompt final).
+Todo con Gemini real:
+
+- **El "por qué" del 18/11 hasta la respuesta final.** Resultado esperado: la caída no
+  está en un rubro, sino en la franja de 10 a 17:59 h, por falta de intentos (37 contra
+  501,5) y no por rechazos (5,41 % contra 7,08 %).
+- **`MAX_VUELTAS` en 12:** si alcanza para un "por qué" y, si se llega al límite, cómo
+  sale la respuesta parcial.
+- **Días de la semana en español**, en un filtro pedido por el modelo.
+- La comparación por `hora_del_dia`: todavía no la usó.
+- La espera y el reintento ante un 429 por minuto: con el ritmo nuevo no hubo ninguno.
+- Para mirar: gemini-3.6-flash pidió el desvío sin la dimensión `fecha` en sus tres
+  corridas del 18/11. El error lo corrige, pero cuesta una llamada.
+
+---
+
+# Detalle de las pruebas (22/12, 28/12, 29/12 y 30/12/2026)
 
 Conversación (`--chat`), drill-down de "por qué", errores y vacíos, y respuesta
 parcial al llegar a `MAX_VUELTAS`. Tope de la sesión: 12 intentos HTTP por modelo.
@@ -63,7 +148,7 @@ en la memoria.
   `facturacion = null` y `referencia = 49,6` (vendió la semana anterior y no la
   pasada). El modelo puso US$ 49,60 en "semana pasada" y 0,00 en "anterior": al
   revés.
-- No se corrigieron en esta etapa. Se anotan como pendientes.
+- Los dos se corrigieron después de la corrida (decisiones 11 y 12).
 
 ### 3. Error forzado con 3.6-flash
 
@@ -201,31 +286,35 @@ categoría. Las fechas del texto (01/10 al 31/10) también están bien.
 ## Pruebas reales del 30/12/2026
 
 Con los arreglos del 29/12 (`d82a5a0`). Topes: 15 intentos para gemini-3.8-flash y
-10 para la conversación con gemini-3.6-flash. **La etapa sigue abierta:** la
-conversación salió bien, pero el 18/11 no llegó a una respuesta.
+10 para la conversación con gemini-3.6-flash. La conversación
+salió bien; el 18/11 no llegó a una respuesta en ninguno de sus tres intentos.
 
 | # | Prueba | Modelo | Intentos | Resultado |
 |---|---|---|---|---|
 | 1a | "¿Por qué cayó la facturación el miércoles 18/11?" | gemini-3.8-flash | 3 (2 con 503) | **Sin respuesta final**: cortada por 503 en la vuelta 2 |
 | 2 | Conversación de 3 turnos | gemini-3.6-flash | 8 (2 con 503) | Bien: 3 de 3 turnos, fechas y nulos correctos |
 | 1b | La del 18/11, pasada a 3.6-flash | gemini-3.6-flash | 3 (2 con 503) | **Sin respuesta final**: cortada por 503 en la vuelta 2 |
+| 1c | La del 18/11, reintento | gemini-3.8-flash | 2 (503 y 504) | **Sin respuesta final**: cortada en la vuelta 1 |
 
 Trazas sin recortar: [18/11 con 3.8](3c/por_que_18-11_gemini-3.8-flash_30-12.txt),
-[18/11 con 3.6](3c/por_que_18-11_gemini-3.6-flash_30-12.txt) y
-[conversación](3c/chat_gemini-3.6-flash_30-12.txt). Se corrieron, en ese orden (1a, 2,
-1b), con un lanzador temporal (no quedó en el repo) que corta en el tope y no recorta
+[18/11 con 3.6](3c/por_que_18-11_gemini-3.6-flash_30-12.txt),
+[reintento con 3.8](3c/por_que_18-11_gemini-3.8-flash_30-12_reintento.txt) y
+[conversación](3c/chat_gemini-3.6-flash_30-12.txt). Se corrieron, en este orden (1a, 2,
+1b, 1c), con un lanzador temporal (no quedó en el repo) que corta en el tope y no recorta
 la traza. El agente no se modificó.
 
 La 1b se corrió con lo que le quedaba a 3.6-flash hasta el tope diario propio de 15
-(7 intentos). Al final quedaron 12 intentos de 3.8-flash y 4 de 3.6-flash sin usar.
+(7 intentos). Al final quedaron 10 intentos de 3.8-flash y 4 de 3.6-flash sin usar.
 
-### 1. El 18/11: dos cortes por 503
+### 1. El 18/11: tres cortes por 503/504
 
 - **3.8-flash:** confirmó la caída en la primera consulta (UYU -54,01 %, USD -7,82 %).
   Después, dos 503 seguidos, el primero tras 121 s de espera.
 - **3.6-flash:** pidió el desvío filtrado al 18/11 sin la dimensión `fecha` y recibió
   el error, igual que en las dos corridas del 28/12. Después, dos 503 seguidos. No
   llegó a ningún dato.
+- **Reintento con 3.8-flash (18:53):** un 503 y un 504 tras 179 s. No llegó a hacer
+  ninguna consulta.
 - Son fallas de Google ("high demand"), no del agente. No se puede evaluar el
   recorrido ni la conclusión.
 
@@ -250,12 +339,3 @@ La 1b se corrió con lo que le quedaba a 3.6-flash hasta el tope diario propio d
 - **`MAX_VUELTAS` 12 y `dia_semana` en español (17 y 18):** ninguna corrida llegó a
   usarlos.
 - `validar_semantica.py`: todo OK.
-
-## Pendiente
-
-- **Para cerrar la etapa:** drill-down del 18/11 hasta la respuesta final. Resultado
-  esperado: la caída no está en un rubro, sino en la franja de 10 a 17:59 h, por falta
-  de intentos (37 contra 501,5) y no por rechazos (5,41 % contra 7,08 %).
-- Ver con Gemini la comparación por `hora_del_dia` (decisión 13): todavía no la usó.
-- La respuesta parcial al llegar a `MAX_VUELTAS` solo se probó con el modelo
-  falso: falta verla con Gemini.

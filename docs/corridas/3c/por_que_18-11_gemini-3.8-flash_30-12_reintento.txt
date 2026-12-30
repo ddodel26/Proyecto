@@ -1,0 +1,9 @@
+Cuota de gemini-3.8-flash: quedan 12 de 15 intentos HTTP hoy (tope propio; Google permite 20) (se renueva el 31/12 a las 05:00, hora local)
+Modelo: gemini-3.8-flash
+Pregunta: ¿Por qué cayó la facturación el miércoles 18/11?
+  (Error 503 después de 2.9 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Espera de 5 s para no pasar el límite por minuto)
+  (Error 504 después de 178.8 s)
+(No se pudo contestar: RuntimeError: Error 504 del servidor de Gemini tras 1 reintento: Deadline expired before operation could complete.)
+Intentos HTTP de esta ejecución: 2
