@@ -1,0 +1,194 @@
+Cuota de gemini-3.6-flash: quedan 10 de 10 intentos HTTP hoy (tope propio; Google permite 20)
+
+######## Turno 1 ########
+Modelo: gemini-3.6-flash
+Pregunta: ¿Cuánto se facturó la semana pasada?
+  (Gemini respondió en 18.1 s)
+
+--- Vuelta 1: 3346 tokens de entrada, 169 de salida (de ellos 137 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "facturacion", "periodo": "semana_pasada"})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT t.moneda AS moneda,
+                 SUM(t.monto) AS facturacion
+          FROM transacciones t
+               LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+               LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+          WHERE t.estado = 'aprobada'
+            AND t.fecha_hora >= (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE))
+            AND t.fecha_hora < (CAST(date_trunc('week', getvariable('hoy')) AS DATE))
+          GROUP BY 1
+      ) AS resultado
+      ORDER BY moneda
+  Recibe: {"periodo": {"nombre": "semana_pasada", "desde": "16/11/2026 (lunes)", "hasta": "22/11/2026 (domingo)"}, "columnas": ["moneda", "facturacion"], "filas": [["USD", 38741.49], ["UYU", 17216143.34]], "truncado": false}
+  (Gemini respondió en 16.8 s)
+
+--- Vuelta 2: 3629 tokens de entrada, 440 de salida (de ellos 334 de thinking)
+
+=== Respuesta ===
+La semana pasada (del 16/11/2026 al 22/11/2026) se facturó:
+
+* **$ 17.216.143,34** (pesos uruguayos)
+* **US$ 38.741,49** (dólares estadounidenses)
+
+*Nota: Los montos por moneda no se suman entre sí al no disponer de cotización para la conversión.*
+
+Turno:  [2 vueltas · tokens: 6.975 entrada / 609 salida · costo estimado: US$ 0,0075]
+Sesión: [2 vueltas · tokens: 6.975 entrada / 609 salida · costo estimado: US$ 0,0075]
+
+######## Turno 2 ########
+Modelo: gemini-3.6-flash
+Pregunta: ¿y por rubro?
+  (Gemini respondió en 17.4 s)
+
+--- Vuelta 1: 4077 tokens de entrada, 199 de salida (de ellos 159 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "facturacion", "periodo": "semana_pasada", "dimensiones": ["rubro"]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT t.moneda AS moneda,
+                 c.rubro AS rubro,
+                 SUM(t.monto) AS facturacion
+          FROM transacciones t
+               LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+               LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+          WHERE t.estado = 'aprobada'
+            AND t.fecha_hora >= (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE))
+            AND t.fecha_hora < (CAST(date_trunc('week', getvariable('hoy')) AS DATE))
+          GROUP BY 1, 2
+      ) AS resultado
+      ORDER BY moneda, rubro
+  Recibe: {"periodo": {"nombre": "semana_pasada", "desde": "16/11/2026 (lunes)", "hasta": "22/11/2026 (domingo)"}, "columnas": ["moneda", "rubro", "facturacion"], "filas": [["USD", "Educación", 164.05], ["USD", "Electrodomésticos", 2850.71], ["USD", "Entretenimiento", 374.91], ["USD", "Farmacias", 95.26], ["USD", "Hogar y ferretería", 219.78], ["USD", "Indumentaria", 546.1], ["USD", "Restaurantes", 326.24], ["USD", "Salud", 285.88], ["USD", "Supermercados", 824.01], ["USD", "Tecnología", 10540.52], ["USD", "Turismo", 22514.03], ["UYU", "Combustible", 956306.88], ["UYU", "Educación", 412760.12], ["UYU", "Electrodomésticos", 2226033.17], ["UYU", "Entretenimiento", 268473.45], ["UYU", "Farmacias", 768264.52], ["UYU", "Hogar y ferretería", 785452.41], ["UYU", "Indumentaria", 2398372.09], ["UYU", "Restaurantes", 1262216.13], ["UYU", "Salud", 628752.44], ["UYU", "Supermercados", 4598978.24], ["UYU", "Tecnología", 2312494.46], ["UYU", "Turismo", 598039.43]], "truncado": false}
+  (Error 503 después de 0.4 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Espera de 8 s para no pasar el límite por minuto)
+  (Gemini respondió en 25.9 s)
+
+--- Vuelta 2: 4811 tokens de entrada, 1450 de salida (de ellos 947 de thinking)
+
+=== Respuesta ===
+Entendí que consultás la **facturación desglosada por rubro** para la **semana pasada** (del 16/11/2026 al 22/11/2026).
+
+El detalle por rubro y moneda es el siguiente:
+
+### Pesos Uruguayos (UYU)
+* **Supermercados:** $ 4.598.978,24
+* **Indumentaria:** $ 2.398.372,09
+* **Tecnología:** $ 2.312.494,46
+* **Electrodomésticos:** $ 2.226.033,17
+* **Restaurantes:** $ 1.262.216,13
+* **Combustible:** $ 956.306,88
+* **Hogar y ferretería:** $ 785.452,41
+* **Farmacias:** $ 768.264,52
+* **Salud:** $ 628.752,44
+* **Turismo:** $ 598.039,43
+* **Educación:** $ 412.760,12
+* **Entretenimiento:** $ 268.473,45
+
+### Dólares Estadounidenses (USD)
+* **Turismo:** US$ 22.514,03
+* **Tecnología:** US$ 10.540,52
+* **Electrodomésticos:** US$ 2.850,71
+* **Supermercados:** US$ 824,01
+* **Indumentaria:** US$ 546,10
+* **Entretenimiento:** US$ 374,91
+* **Restaurantes:** US$ 326,24
+* **Salud:** US$ 285,88
+* **Hogar y ferretería:** US$ 219,78
+* **Educación:** US$ 164,05
+* **Farmacias:** US$ 95,26
+
+Turno:  [2 vueltas · tokens: 8.888 entrada / 1.649 salida · costo estimado: US$ 0,0128]
+Sesión: [4 vueltas · tokens: 15.863 entrada / 2.258 salida · costo estimado: US$ 0,0204]
+
+######## Turno 3 ########
+Modelo: gemini-3.6-flash
+Pregunta: ¿y comparado con la semana anterior?
+  (Gemini respondió en 21.8 s)
+
+--- Vuelta 1: 6273 tokens de entrada, 426 de salida (de ellos 383 de thinking)
+  El modelo pide: consultar_metrica({"metrica": "variacion_facturacion", "periodo": "semana_pasada", "dimensiones": ["rubro"]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 (valor_periodo - valor_referencia) / NULLIF(valor_referencia, 0) AS variacion_facturacion
+          FROM (
+              SELECT COALESCE(a.moneda, r.moneda) AS moneda,
+                     COALESCE(a.rubro, r.rubro) AS rubro,
+                     COALESCE(a.facturacion, 0) AS valor_periodo,
+                     COALESCE(r.facturacion, 0) AS valor_referencia
+              FROM (
+                  SELECT t.moneda AS moneda,
+                         c.rubro AS rubro,
+                         SUM(t.monto) AS facturacion
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'aprobada'
+                    AND t.fecha_hora >= (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE))
+                    AND t.fecha_hora < (CAST(date_trunc('week', getvariable('hoy')) AS DATE))
+                  GROUP BY 1, 2
+              ) AS a
+              FULL OUTER JOIN (
+                  SELECT t.moneda AS moneda,
+                         c.rubro AS rubro,
+                         SUM(t.monto) AS facturacion
+                  FROM transacciones t
+                       LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                       LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                  WHERE t.estado = 'aprobada'
+                    AND t.fecha_hora >= (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 14 DAY AS DATE))
+                    AND t.fecha_hora < (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE))
+                  GROUP BY 1, 2
+              ) AS r ON a.moneda IS NOT DISTINCT FROM r.moneda AND a.rubro IS NOT DISTINCT FROM r.rubro
+          ) AS c
+      ) AS resultado
+      ORDER BY moneda, rubro
+  Recibe: {"periodo": {"nombre": "semana_pasada", "desde": "16/11/2026 (lunes)", "hasta": "22/11/2026 (domingo)"}, "referencia": {"descripcion": "Lunes a domingo de dos semanas atrás.", "desde": "09/11/2026 (lunes)", "hasta": "15/11/2026 (domingo)"}, "columnas": ["moneda", "rubro", "valor_periodo", "valor_referencia", "variacion_facturacion"], "filas": [["USD", "Combustible", 0.0, 49.6, -1.0], ["USD", "Educación", 164.05, 186.85, -0.12202301311212203], ["USD", "Electrodomésticos", 2850.71, 769.73, 2.7035194158990814], ["USD", "Entretenimiento", 374.91, 696.93, -0.46205501269854937], ["USD", "Farmacias", 95.26, 22.21, 3.289058982440342], ["USD", "Hogar y ferretería", 219.78, 17.62, 11.473325766174801], ["USD", "Indumentaria", 546.1, 539.65, 0.011952191235059762], ["USD", "Restaurantes", 326.24, 365.55, -0.10753658870195595], ["USD", "Salud", 285.88, 304.38, -0.060779289046586506], ["USD", "Supermercados", 824.01, 338.59, 1.4336513187040374], ["USD", "Tecnología", 10540.52, 13656.28, -0.22815583746086052], ["USD", "Turismo", 22514.03, 47344.53, -0.5244639665870587], ["UYU", "Combustible", 956306.88, 952213.51, 0.004298794290368764], ["UYU", "Educación", 412760.12, 473128.13, -0.1275933646135139], ["UYU", "Electrodomésticos", 2226033.17, 3196133.48, -0.3035230900306454], ["UYU", "Entretenimiento", 268473.45, 317201.07, -0.15361745154264456], ["UYU", "Farmacias", 768264.52, 787286.73, -0.024161730758500147], ["UYU", "Hogar y ferretería", 785452.41, 812256.79, -0.03299988418687149], ["UYU", "Indumentaria", 2398372.09, 2674356.69, -0.10319663081292271], ["UYU", "Restaurantes", 1262216.13, 1462737.92, -0.13708661494193028], ["UYU", "Salud", 628752.44, 741159.2, -0.15166344828479494], ["UYU", "Supermercados", 4598978.24, 4663781.73, -0.013895052073974309], ["UYU", "Tecnología", 2312494.46, 2243245.97, 0.030869771271672005], ["UYU", "Turismo", 598039.43, 1138716.7, -0.47481280462471487]], "truncado": false}
+  (Error 503 después de 4.7 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Espera de 3 s para no pasar el límite por minuto)
+  (Gemini respondió en 27.6 s)
+
+--- Vuelta 2: 7943 tokens de entrada, 3342 de salida (de ellos 2259 de thinking)
+
+=== Respuesta ===
+Entendí que consultás la **variación de facturación por rubro** comparando la **semana pasada** (del 16/11/2026 al 22/11/2026) contra la **semana anterior** (del 09/11/2026 al 15/11/2026).
+
+La comparación por rubro y moneda es la siguiente:
+
+### Pesos Uruguayos (UYU)
+* **Combustible:** $ 956.306,88 vs. $ 952.213,51 (**+0,43 %**)
+* **Educación:** $ 412.760,12 vs. $ 473.128,13 (**-12,76 %**)
+* **Electrodomésticos:** $ 2.226.033,17 vs. $ 3.196.133,48 (**-30,35 %**)
+* **Entretenimiento:** $ 268.473,45 vs. $ 317.201,07 (**-15,36 %**)
+* **Farmacias:** $ 768.264,52 vs. $ 787.286,73 (**-2,42 %**)
+* **Hogar y ferretería:** $ 785.452,41 vs. $ 812.256,79 (**-3,30 %**)
+* **Indumentaria:** $ 2.398.372,09 vs. $ 2.674.356,69 (**-10,32 %**)
+* **Restaurantes:** $ 1.262.216,13 vs. $ 1.462.737,92 (**-13,71 %**)
+* **Salud:** $ 628.752,44 vs. $ 741.159,20 (**-15,17 %**)
+* **Supermercados:** $ 4.598.978,24 vs. $ 4.663.781,73 (**-1,39 %**)
+* **Tecnología:** $ 2.312.494,46 vs. $ 2.243.245,97 (**+3,09 %**)
+* **Turismo:** $ 598.039,43 vs. $ 1.138.716,70 (**-47,48 %**)
+
+---
+
+### Dólares Estadounidenses (USD)
+* **Combustible:** US$ 0,00 vs. US$ 49,60 (**-100,00 %**)
+* **Educación:** US$ 164,05 vs. US$ 186,85 (**-12,20 %**)
+* **Electrodomésticos:** US$ 2.850,71 vs. US$ 769,73 (**+270,35 %**)
+* **Entretenimiento:** US$ 374,91 vs. US$ 696,93 (**-46,21 %**)
+* **Farmacias:** US$ 95,26 vs. US$ 22,21 (**+328,91 %**)
+* **Hogar y ferretería:** US$ 219,78 vs. US$ 17,62 (**+1.147,33 %**)
+* **Indumentaria:** US$ 546,10 vs. US$ 539,65 (**+1,20 %**)
+* **Restaurantes:** US$ 326,24 vs. US$ 365,55 (**-10,75 %**)
+* **Salud:** US$ 285,88 vs. US$ 304,38 (**-6,08 %**)
+* **Supermercados:** US$ 824,01 vs. US$ 338,59 (**+143,37 %**)
+* **Tecnología:** US$ 10.540,52 vs. US$ 13.656,28 (**-22,82 %**)
+* **Turismo:** US$ 22.514,03 vs. US$ 47.344,53 (**-52,45 %**)
+
+Turno:  [2 vueltas · tokens: 14.216 entrada / 3.768 salida · costo estimado: US$ 0,0248]
+Sesión: [6 vueltas · tokens: 30.079 entrada / 6.026 salida · costo estimado: US$ 0,0452]
+Intentos HTTP de esta ejecución: 8

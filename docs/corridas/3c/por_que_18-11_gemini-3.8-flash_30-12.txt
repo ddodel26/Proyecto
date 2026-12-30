@@ -1,0 +1,56 @@
+Cuota de gemini-3.8-flash: quedan 15 de 15 intentos HTTP hoy (tope propio; Google permite 20)
+Modelo: gemini-3.8-flash
+Pregunta: ¿Por qué cayó la facturación el miércoles 18/11?
+  (Gemini respondió en 46.8 s)
+
+--- Vuelta 1: 3352 tokens de entrada, 909 de salida (de ellos 833 de thinking)
+  El modelo pide: consultar_metrica({"dimensiones": ["fecha"], "periodo": "semana_pasada", "metrica": "desvio_facturacion_vs_4_semanas", "filtros": [{"dimension": "fecha", "valores": ["2026-11-18"]}]})
+    SQL armado:
+      SELECT *
+      FROM (
+          SELECT *,
+                 valor_periodo / NULLIF(valor_referencia, 0) - 1 AS desvio_facturacion_vs_4_semanas
+          FROM (
+              WITH serie AS (
+                  WITH datos AS (
+                      SELECT t.moneda AS moneda,
+                             CAST(t.fecha_hora AS DATE) AS fecha,
+                             SUM(t.monto) AS facturacion
+                      FROM transacciones t
+                           LEFT JOIN comercios c        ON c.comercio_id = t.comercio_id
+                           LEFT JOIN codigos_rechazo r  ON r.codigo = t.codigo_rechazo
+                      WHERE t.estado = 'aprobada'
+                        AND t.fecha_hora >= ((CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)) - 28)
+                        AND t.fecha_hora < (CAST(date_trunc('week', getvariable('hoy')) AS DATE))
+                      GROUP BY 1, 2
+                  ),
+                  tiempos AS (
+                      SELECT DISTINCT CAST(h.instante AS DATE) AS fecha
+                      FROM (SELECT unnest(range(CAST(((CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)) - 28) AS TIMESTAMP), CAST((CAST(date_trunc('week', getvariable('hoy')) AS DATE)) AS TIMESTAMP), INTERVAL 1 HOUR)) AS instante) AS h
+                  ),
+                  grupos AS (SELECT DISTINCT moneda FROM datos)
+                  SELECT g.moneda,
+                         t.fecha,
+                         COALESCE(d.facturacion, 0) AS facturacion
+                  FROM tiempos t
+                  CROSS JOIN grupos g
+                  LEFT JOIN datos d ON d.moneda IS NOT DISTINCT FROM g.moneda AND d.fecha IS NOT DISTINCT FROM t.fecha
+              )
+              SELECT a.moneda,
+                     a.fecha,
+                     a.facturacion AS valor_periodo,
+                     AVG(p.facturacion) AS valor_referencia
+              FROM serie a
+              JOIN serie p ON date_diff('day', p.fecha, a.fecha) IN (7, 14, 21, 28)
+                       AND p.moneda IS NOT DISTINCT FROM a.moneda
+              WHERE a.fecha >= (CAST(date_trunc('week', getvariable('hoy')) - INTERVAL 7 DAY AS DATE)) AND a.fecha < (CAST(date_trunc('week', getvariable('hoy')) AS DATE)) AND CAST(a.fecha AS DATE) = '2026-11-18'
+              GROUP BY ALL
+          ) AS c
+      ) AS resultado
+      ORDER BY moneda, fecha
+  Recibe: {"periodo": {"nombre": "semana_pasada", "desde": "16/11/2026 (lunes)", "hasta": "22/11/2026 (domingo)"}, "referencia": {"descripcion": "Para cada día, el promedio del mismo día de la semana 7, 14, 21 y 28 días antes. Estas son las puntas de todos esos días.", "desde": "19/10/2026 (lunes)", "hasta": "15/11/2026 (domingo)"}, "columnas": ["moneda", "fecha", "valor_periodo", "valor_referencia", "desvio_facturacion_vs_4_semanas"], "filas": [["USD", "2026-11-18", 7195.18, 7805.24, -0.07816031281549307], ["UYU", "2026-11-18", 1259855.23, 2739547.47, -0.5401228692708143]], "truncado": false}
+  (Error 503 después de 121.2 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Error 503 después de 1.0 s)
+(No se pudo contestar: RuntimeError: Error 503 del servidor de Gemini tras 1 reintento: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.)
+Intentos HTTP de esta ejecución: 3

@@ -1,4 +1,4 @@
-# Etapa 3c: pruebas del 22/12, 28/12 y 29/12/2026
+# Etapa 3c: pruebas del 22/12, 28/12, 29/12 y 30/12/2026
 
 Conversación (`--chat`), drill-down de "por qué", errores y vacíos, y respuesta
 parcial al llegar a `MAX_VUELTAS`. Tope de la sesión: 12 intentos HTTP por modelo.
@@ -198,13 +198,64 @@ Supermercados: 3 llamadas contra 4 del 22/12 (aquella vez con 3.6-flash). Respon
 $ 22.131.677,30 y US$ 2.611,12, igual que el SQL directo, y aclaró que asumió esa
 categoría. Las fechas del texto (01/10 al 31/10) también están bien.
 
+## Pruebas reales del 30/12/2026
+
+Con los arreglos del 29/12 (`d82a5a0`). Topes: 15 intentos para gemini-3.8-flash y
+10 para la conversación con gemini-3.6-flash. **La etapa sigue abierta:** la
+conversación salió bien, pero el 18/11 no llegó a una respuesta.
+
+| # | Prueba | Modelo | Intentos | Resultado |
+|---|---|---|---|---|
+| 1a | "¿Por qué cayó la facturación el miércoles 18/11?" | gemini-3.8-flash | 3 (2 con 503) | **Sin respuesta final**: cortada por 503 en la vuelta 2 |
+| 2 | Conversación de 3 turnos | gemini-3.6-flash | 8 (2 con 503) | Bien: 3 de 3 turnos, fechas y nulos correctos |
+| 1b | La del 18/11, pasada a 3.6-flash | gemini-3.6-flash | 3 (2 con 503) | **Sin respuesta final**: cortada por 503 en la vuelta 2 |
+
+Trazas sin recortar: [18/11 con 3.8](3c/por_que_18-11_gemini-3.8-flash_30-12.txt),
+[18/11 con 3.6](3c/por_que_18-11_gemini-3.6-flash_30-12.txt) y
+[conversación](3c/chat_gemini-3.6-flash_30-12.txt). Se corrieron, en ese orden (1a, 2,
+1b), con un lanzador temporal (no quedó en el repo) que corta en el tope y no recorta
+la traza. El agente no se modificó.
+
+La 1b se corrió con lo que le quedaba a 3.6-flash hasta el tope diario propio de 15
+(7 intentos). Al final quedaron 12 intentos de 3.8-flash y 4 de 3.6-flash sin usar.
+
+### 1. El 18/11: dos cortes por 503
+
+- **3.8-flash:** confirmó la caída en la primera consulta (UYU -54,01 %, USD -7,82 %).
+  Después, dos 503 seguidos, el primero tras 121 s de espera.
+- **3.6-flash:** pidió el desvío filtrado al 18/11 sin la dimensión `fecha` y recibió
+  el error, igual que en las dos corridas del 28/12. Después, dos 503 seguidos. No
+  llegó a ningún dato.
+- Son fallas de Google ("high demand"), no del agente. No se puede evaluar el
+  recorrido ni la conclusión.
+
+### 2. La conversación: los dos errores del 22/12 no se repitieron
+
+- **Fechas:** los tres turnos dicen 16/11 al 22/11, y el tercero compara contra 09/11
+  al 15/11. Son las que devuelve la herramienta (decisión 11).
+- **Nulos:** Combustible en USD salió como US$ 0,00 contra US$ 49,60 (-100 %), en el
+  orden correcto (decisión 12).
+- **Contexto:** entendió las dos repreguntas y aclaró qué había entendido.
+- **Números:** se compararon con SQL directo los totales del turno 1 y las 24 filas de
+  la comparación (montos y porcentajes). Todo coincide.
+- **Para mirar, no es un error:** el turno 2 no menciona Combustible en USD, porque sin
+  ventas no aparece en un corte por rubro. En el turno 3 sí, con 0.
+- **Costo:** la entrada por llamada pasó de 3.346 a 7.943 tokens. Total: 30.079 de
+  entrada y 6.026 de salida (US$ 0,0452 a precio pago).
+
+### Qué se vio de los arreglos del 29/12
+
+- **Ritmo entre pedidos (decisión 16):** esperó cuando hacía falta y no hubo ningún
+  429. La espera y el reintento ante un 429 por minuto siguen sin verse con Gemini.
+- **`MAX_VUELTAS` 12 y `dia_semana` en español (17 y 18):** ninguna corrida llegó a
+  usarlos.
+- `validar_semantica.py`: todo OK.
+
 ## Pendiente
 
-- Drill-down del 18/11 hasta la respuesta final. Resultado esperado: la caída no
-  está en un rubro, sino en la franja de 10 a 17:59 h, por falta de intentos (37
-  contra 501,5) y no por rechazos (5,41 % contra 7,08 %).
-- Ver con Gemini la comparación por `hora_del_dia` (decisión 13): el 29/12 no la usó.
-- Conversación de 3 turnos con Gemini, para confirmar las fechas y los nulos
-  (corregidos en la herramienta el 22/12, decisiones 11 y 12).
+- **Para cerrar la etapa:** drill-down del 18/11 hasta la respuesta final. Resultado
+  esperado: la caída no está en un rubro, sino en la franja de 10 a 17:59 h, por falta
+  de intentos (37 contra 501,5) y no por rechazos (5,41 % contra 7,08 %).
+- Ver con Gemini la comparación por `hora_del_dia` (decisión 13): todavía no la usó.
 - La respuesta parcial al llegar a `MAX_VUELTAS` solo se probó con el modelo
   falso: falta verla con Gemini.

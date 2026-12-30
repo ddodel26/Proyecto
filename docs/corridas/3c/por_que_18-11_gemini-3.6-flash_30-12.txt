@@ -1,0 +1,14 @@
+Cuota de gemini-3.6-flash: quedan 7 de 15 intentos HTTP hoy (tope propio; Google permite 20) (se renueva el 31/12 a las 05:00, hora local)
+Modelo: gemini-3.6-flash
+Pregunta: ¿Por qué cayó la facturación el miércoles 18/11?
+  (Gemini respondió en 83.6 s)
+
+--- Vuelta 1: 3352 tokens de entrada, 782 de salida (de ellos 711 de thinking)
+  El modelo pide: consultar_metrica({"filtros": [{"valores": ["2026-11-18"], "dimension": "fecha"}], "metrica": "desvio_facturacion_vs_4_semanas", "periodo": "mes_a_la_fecha"})
+  Recibe: {"error": "La métrica 'desvio_facturacion_vs_4_semanas' necesita la dimensión 'fecha'."}
+  (Error 503 después de 0.7 s)
+  (Error 503 del servidor; reintento en 5 s)
+  (Espera de 7 s para no pasar el límite por minuto)
+  (Error 503 después de 2.0 s)
+(No se pudo contestar: RuntimeError: Error 503 del servidor de Gemini tras 1 reintento: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.)
+Intentos HTTP de esta ejecución: 3
