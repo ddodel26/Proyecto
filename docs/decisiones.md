@@ -285,3 +285,49 @@ Pruebas: [corridas/resumen_3c.md](corridas/resumen_3c.md).
   no la comparó con otros miércoles ni escribió una conclusión.
 - **Resumen de la etapa** (qué se construyó, bugs y pendientes):
   [corridas/resumen_3c.md](corridas/resumen_3c.md).
+
+# Decisiones de la etapa 4
+
+Servidor MCP: `listar_capa` y `consultar_metrica` para cualquier cliente compatible
+(`src/servidor_mcp.py`). El cliente pone el modelo y el bucle; el servidor solo
+contesta pedidos, sin API key ni cuota.
+
+## 20. API de bajo nivel del SDK, para no duplicar los esquemas
+
+- **Decisión:** `Server` y no `MCPServer` (la de decoradores), del SDK oficial `mcp` 2.4.1.
+- **Por qué:** la de decoradores arma el esquema desde la firma de Python, y habría que
+  reescribir los parámetros. Con `Server` pasa tal cual el que arma
+  `declarar_herramientas()` desde el YAML: una métrica nueva aparece en los dos lados.
+- **Reutilizado de `agente.py`:** `ejecutar_herramienta`, `declarar_herramientas`,
+  `resumen_capa_compacto` y `armar_system_prompt`. El único cambio ahí es `abrir_base()`,
+  que sale de `Sesion`: la solo lectura y el "hoy" se definen una vez.
+- **Costo:** `Server` no valida los argumentos contra el esquema. Los valores mal elegidos
+  ya dan un error claro, pero si falta un parámetro obligatorio el mensaje es pobre
+  (`'metrica'`). Pasa lo mismo en el agente.
+
+## 21. Qué recibe el cliente además de las herramientas
+
+- **`instructions`** (al conectarse): cuatro reglas cortas, la fecha de referencia, el
+  rango de datos y el resumen de la capa. Las reglas son las que evitan respuestas
+  equivocadas: no sumar UYU con USD, no inventar números, copiar las fechas del
+  resultado y avisar si la pregunta es ambigua.
+- **Recurso `capa://resumen`:** fecha, rango y resumen, para leerlos cuando haga falta.
+- **Prompt `analista_medios_de_pago`:** el system prompt completo, el mismo texto que usa
+  el agente. MCP no tiene rol "system" en los prompts, así que entra como mensaje del usuario.
+- **La fecha se repite en la descripción de `consultar_metrica`:** cada cliente decide si
+  le pasa las `instructions` al modelo. Sin la fecha, "ayer" sería el día real.
+- **Duplicación aceptada:** las reglas cortas (`REGLAS_CLAVE`) resumen las del system
+  prompt. Si cambia una de esas cuatro, hay que cambiarla en los dos lugares.
+
+## 22. Errores, stdout y concurrencia
+
+- **Errores:** un error de la herramienta vuelve como resultado con `is_error`, no como
+  falla del protocolo, para que el modelo lo lea y corrija.
+- **stdout es el canal del protocolo:** el servidor no imprime nada, y por eso llama a las
+  herramientas sin traza.
+- **Una consulta por vez:** DuckDB bloquea el bucle mientras consulta. Alcanza para un
+  cliente local y evita usar la conexión desde dos hilos.
+- **Validación:** `src/probar_mcp.py` levanta el servidor por stdio, con el protocolo
+  actual y el anterior, y compara cada resultado con el de la llamada directa. También
+  comprueba que la conexión rechace una escritura.
+- **Sin probar todavía:** un modelo real usando el servidor. Llega con Claude Desktop.

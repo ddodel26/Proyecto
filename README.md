@@ -29,7 +29,11 @@ python src/generar_datos.py   # genera los datos sintéticos en data/pagos.duckd
 python src/respuestas_esperadas.py  # corre sql/pNN.sql y guarda las respuestas esperadas
 python src/validar_semantica.py     # valida la capa semántica contra la base y las respuestas
 python src/agente.py "¿Cuántas transacciones aprobadas hubo ayer?" --traza  # pregunta al agente
+python src/probar_mcp.py      # prueba el servidor MCP de punta a punta (sin cuota)
 ```
+
+`src/servidor_mcp.py` expone las mismas herramientas por MCP (stdio). Lo arranca el
+cliente, no se corre a mano, y no necesita API key.
 
 Los datos son reproducibles (semilla y fecha de referencia fijas), por eso no se
 versionan: se regeneran con el script.

@@ -202,6 +202,20 @@ def resumen_capa_compacto():
 # ---------------------------------------------------------------------------
 # Herramientas: lo que se ejecuta de verdad
 # ---------------------------------------------------------------------------
+def abrir_base():
+    """Abre la base como la necesitan las herramientas. Devuelve (con, desde, hasta),
+    con el rango de fechas de las transacciones. La usan el agente y el servidor
+    MCP: así la solo lectura y el "hoy" no dependen de quién pregunte."""
+    # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
+    # escribir. Es la última barrera si algo se escapa.
+    con = duckdb.connect(str(RUTA_DB), read_only=True)
+    con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
+    desde, hasta = con.execute(
+        "SELECT CAST(MIN(fecha_hora) AS DATE), CAST(MAX(fecha_hora) AS DATE) FROM transacciones"
+    ).fetchone()
+    return con, desde, hasta
+
+
 def listar_capa():
     """Métricas, dimensiones y períodos disponibles, en lenguaje de negocio."""
     capa = cargar_capa()
@@ -450,13 +464,7 @@ class Sesion:
             timeout=TIMEOUT_GEMINI_S * 1000,
             retry_options=types.HttpRetryOptions(attempts=1)))
 
-        # SOLO LECTURA: aunque el SQL lo arma la capa, la conexión no permite
-        # escribir. Es la última barrera si algo se escapa.
-        self.con = duckdb.connect(str(RUTA_DB), read_only=True)
-        self.con.execute(f"SET VARIABLE hoy = DATE '{FECHA_REFERENCIA}'")
-        datos_desde, datos_hasta = self.con.execute(
-            "SELECT CAST(MIN(fecha_hora) AS DATE), CAST(MAX(fecha_hora) AS DATE) FROM transacciones"
-        ).fetchone()
+        self.con, datos_desde, datos_hasta = abrir_base()
         system_prompt = armar_system_prompt(datos_desde, datos_hasta, capa_en_prompt)
         self.config = types.GenerateContentConfig(system_instruction=system_prompt,
                                                   tools=declarar_herramientas())
